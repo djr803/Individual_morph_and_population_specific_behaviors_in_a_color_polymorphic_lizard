@@ -9,10 +9,31 @@ output:
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+
+# Resolve all data paths from the PROJECT ROOT (the folder containing the .git
+# folder / the .Rproj file), not from wherever this .Rmd happens to sit. This
+# means the script runs correctly whether you click "Knit", "Run All", or
+# source it line-by-line, and from any sub-folder. Requires the `here` package:
+#   install.packages("here")
+library(here)
+knitr::opts_knit$set(root.dir = here::here())
 ```
 
+## Notes on this cleaned version
 
-This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. 
+This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. Changes
+made (see accompanying `CHANGES.md` for detail):
+
+* Data are read from a `data/` folder with relative paths (was hard-coded
+  `~/Desktop/phd/Honours/...`).
+* Column names are trimmed on import — the raw CSV has a trailing space in
+  `"Population "`, which silently broke `pictus_shybold$Population` in the
+  original.
+* `lsmeans` (deprecated, orphaned on CRAN) replaced by `emmeans` throughout.
+* Removed a mid-analysis `install_github()` call and calls to model objects that
+  were never created (`GLMMcompnatnew`, `GLMMcompnat`).
+* Fixed the wins model random effect: the original referred to a non-existent
+  column `wot_ID_rival`; the column is `` `wot_Rival ID` ``.
 
 ```{r libraries}
 library(tidyverse)   # dplyr, readr, ggplot2, ...
@@ -28,9 +49,8 @@ library(brms)
 # 1. Import & prepare data
 
 ```{r import}
-pictus_shybold <- read_csv("data/NEW pictus_shybold3.0_DJR.csv",
+pictus_shybold <- read_csv(here::here("data", "NEW pictus_shybold3.0_DJR.csv"),
                            show_col_types = FALSE)
-
 names(pictus_shybold) <- trimws(names(pictus_shybold))  # fix "Population "
 
 pictus_shybold <- pictus_shybold %>%
@@ -208,7 +228,7 @@ print(mc_cor)
 # 5. Male–male competition (Table V)
 
 ```{r comp-import}
-comp <- read_csv("data/COMPFIN.csv", show_col_types = FALSE)
+comp <- read_csv(here::here("data", "COMPFIN.csv"), show_col_types = FALSE)
 names(comp) <- trimws(names(comp))
 
 comp <- comp %>%

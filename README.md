@@ -90,18 +90,29 @@ described column-by-column in [`data/DATA_DICTIONARY.md`](data/DATA_DICTIONARY.m
 Requires **R ≥ 4.3**. Install the analysis packages:
 
 ```r
-install.packages(c("tidyverse", "lme4", "lmerTest", "emmeans", "rptR",
+install.packages(c("here", "tidyverse", "lme4", "lmerTest", "emmeans", "rptR",
                    "performance", "see", "patchwork", "broom.mixed",
                    "MCMCglmm", "fitdistrplus"))
 ```
 
-Then knit the script from the repository root (so the relative `data/` paths resolve):
+**Open the project via `pictus-behaviour.Rproj`** (double-click it, or File → Open Project
+in RStudio). This sets the working directory to the repository root. The script uses the
+`here` package to resolve all data paths from that root, so it runs correctly whether you
+click **Knit**, **Run All**, or source it line-by-line — and from any sub-folder.
+
+Then knit the script:
 
 ```r
 rmarkdown::render("R/Pictus_behaviour_models_CLEAN.Rmd")
 ```
 
-The script sets a seed, reads only from `data/`, and regenerates every table in `output/`.
+The script sets a seed, reads only from `data/` (via `here::here("data", ...)`), and
+regenerates every table in `output/`.
+
+> **If you get `'data/...' does not exist in current working directory (.../R)`:** you are
+> running the script with the working directory set to the `R/` folder instead of the repo
+> root. Opening the `.Rproj` file fixes this; the `here`-based paths then resolve regardless
+> of where you launch from.
 
 ### Note on the Fig 5 correlation model
 
