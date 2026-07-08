@@ -11,21 +11,8 @@ output:
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 ```
 
-## Notes on this cleaned version
 
-This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. Changes
-made (see accompanying `CHANGES.md` for detail):
-
-* Data are read from a `data/` folder with relative paths (was hard-coded
-  `~/Desktop/phd/Honours/...`).
-* Column names are trimmed on import — the raw CSV has a trailing space in
-  `"Population "`, which silently broke `pictus_shybold$Population` in the
-  original.
-* `lsmeans` (deprecated, orphaned on CRAN) replaced by `emmeans` throughout.
-* Removed a mid-analysis `install_github()` call and calls to model objects that
-  were never created (`GLMMcompnatnew`, `GLMMcompnat`).
-* Fixed the wins model random effect: the original referred to a non-existent
-  column `wot_ID_rival`; the column is `` `wot_Rival ID` ``.
+This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. 
 
 ```{r libraries}
 library(tidyverse)   # dplyr, readr, ggplot2, ...
