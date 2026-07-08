@@ -1,0 +1,9 @@
+Trait,Group,facet,ICC,LCL,UCL
+Aggression,Northern,Population,0.088,0.015,0.186
+Aggression,Southern,Population,0.014,0.0,0.131
+Boldness,Northern,Population,0.148,0.048,0.239
+Boldness,Southern,Population,0.108,0.017,0.198
+Aggression,Bibbed,Bib,0.042,0.0,0.13
+Aggression,Non-bibbed,Bib,0.196,0.027,0.451
+Boldness,Bibbed,Bib,0.143,0.035,0.234
+Boldness,Non-bibbed,Bib,0.11,0.023,0.191

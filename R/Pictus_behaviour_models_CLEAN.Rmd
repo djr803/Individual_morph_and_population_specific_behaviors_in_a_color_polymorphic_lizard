@@ -1,0 +1,273 @@
+---
+title: "Ctenophorus pictus – behavioural models (cleaned)"
+author: "Daniel Ritchie"
+date: "Original 2022-04-01; revised `r format(Sys.Date())`"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Notes on this cleaned version
+
+This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. Changes
+made (see accompanying `CHANGES.md` for detail):
+
+* Data are read from a `data/` folder with relative paths (was hard-coded
+  `~/Desktop/phd/Honours/...`).
+* Column names are trimmed on import — the raw CSV has a trailing space in
+  `"Population "`, which silently broke `pictus_shybold$Population` in the
+  original.
+* `lsmeans` (deprecated, orphaned on CRAN) replaced by `emmeans` throughout.
+* Removed a mid-analysis `install_github()` call and calls to model objects that
+  were never created (`GLMMcompnatnew`, `GLMMcompnat`).
+* Fixed the wins model random effect: the original referred to a non-existent
+  column `wot_ID_rival`; the column is `` `wot_Rival ID` ``.
+
+```{r libraries}
+library(tidyverse)   # dplyr, readr, ggplot2, ...
+library(lme4)
+library(lmerTest)
+library(emmeans)     # replaces lsmeans
+library(rptR)
+library(performance)
+library(patchwork)
+library(brms)
+```
+
+# 1. Import & prepare data
+
+```{r import}
+pictus_shybold <- read_csv("data/NEW pictus_shybold3.0_DJR.csv",
+                           show_col_types = FALSE)
+names(pictus_shybold) <- trimws(names(pictus_shybold))  # fix "Population "
+
+pictus_shybold <- pictus_shybold %>%
+  mutate(across(c(ID, Population, Room, BIB, Months), as.factor))
+
+glimpse(pictus_shybold)
+```
+
+# 2. Behavioural trait means
+
+## 2.1 Boldness — Poisson GLMM, sqrt link (Table III)
+
+```{r bold-glmm}
+GLMMBOLD <- glmer(Score ~ Population * BIB + (1 | ID),
+                  data = pictus_shybold, family = poisson(link = "sqrt"))
+summary(GLMMBOLD)
+```
+
+```{r bold-emm}
+emm_bold <- emmeans(GLMMBOLD, ~ Population * BIB)
+summary(emm_bold, type = "response")
+summary(pairs(emm_bold), type = "response")
+```
+
+## 2.2 Aggression — binomial GLMM, logit link (Table I)
+
+```{r agro-glmm}
+GLMMAGRO <- glmer(Agrobin ~ Population * BIB + (1 | ID),
+                  data = pictus_shybold, family = binomial(link = "logit"),
+                  weights = Weights)
+summary(GLMMAGRO)
+```
+
+```{r agro-emm}
+# Table II — pairwise contrasts on the response (probability) scale
+emm_agro <- emmeans(GLMMAGRO, ~ Population * BIB)
+summary(emm_agro, type = "response")
+summary(pairs(emm_agro, simple = "each"), type = "response")
+```
+
+# 3. Repeatability (Table IV)
+
+```{r rpt-subsets}
+pictus_north <- filter(pictus_shybold, Population == "North")
+pictus_south <- filter(pictus_shybold, Population == "South")
+pictus_bib   <- filter(pictus_shybold, BIB == "1")
+pictus_nobib <- filter(pictus_shybold, BIB == "0")
+```
+
+```{r rpt-fit, cache=TRUE}
+set.seed(1)
+NBOOT <- 10000   # set lower (e.g. 1000) for a quick test run
+
+rpt_bold <- function(dat) rpt(Score ~ (1 | ID), grname = "ID", data = dat,
+                              datatype = "Poisson", link = "sqrt",
+                              nboot = NBOOT, npermut = 0)
+rpt_agro <- function(dat) rpt(Agrobin ~ (1 | ID), grname = "ID", data = dat,
+                              datatype = "Binary", link = "logit",
+                              nboot = NBOOT, npermut = 0)
+
+rep_bold_N  <- rpt_bold(pictus_north); rep_bold_S  <- rpt_bold(pictus_south)
+rep_bold_B  <- rpt_bold(pictus_bib);   rep_bold_NB <- rpt_bold(pictus_nobib)
+rep_ag_N    <- rpt_agro(pictus_north); rep_ag_S    <- rpt_agro(pictus_south)
+rep_ag_B    <- rpt_agro(pictus_bib);   rep_ag_NB   <- rpt_agro(pictus_nobib)
+```
+
+```{r rpt-table}
+icc  <- function(m) m$R["R_link", "ID"]
+iccC <- function(m) as.numeric(m$CI_emp$CI_link["ID", ])
+
+rpt_summary <- tibble(
+  Trait = c(rep("Aggression", 2), rep("Boldness", 2),
+            rep("Aggression", 2), rep("Boldness", 2)),
+  Group = c("Northern","Southern","Northern","Southern",
+            "Bibbed","Non-bibbed","Bibbed","Non-bibbed"),
+  ICC = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
+                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), icc),
+  LCL = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
+                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), ~iccC(.x)[1]),
+  UCL = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
+                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), ~iccC(.x)[2]))
+print(rpt_summary)
+```
+
+### Contrasts between repeatability estimates
+
+```{r rpt-contrast}
+diff_ci <- function(m1, m2) {
+  d <- unlist(m1$R_boot_link) - unlist(m2$R_boot_link)
+  c(mean = mean(d), quantile(d, c(0.025, 0.975)))
+}
+# population contrasts
+diff_ci(rep_bold_N, rep_bold_S)   # boldness: North - South
+diff_ci(rep_ag_N,   rep_ag_S)     # aggression: North - South
+# bib contrasts
+diff_ci(rep_bold_B, rep_bold_NB)  # boldness: Bib - NoBib
+diff_ci(rep_ag_NB,  rep_ag_B)     # aggression: NoBib - Bib
+```
+
+# 4. Between-individual trait correlations — Bayesian bivariate models (Fig 5)
+
+```{r brms-prep}
+pictus_shybold <- pictus_shybold %>%
+  mutate(Agrobins = as.numeric(scale(Agrobin)),
+         Scores   = as.numeric(scale(Score)))
+
+subsets <- list(
+  Global      = pictus_shybold,
+  North_Bib   = filter(pictus_shybold, Population == "North", BIB == "1"),
+  North_NoBib = filter(pictus_shybold, Population == "North", BIB == "0"),
+  South_Bib   = filter(pictus_shybold, Population == "South", BIB == "1"),
+  South_NoBib = filter(pictus_shybold, Population == "South", BIB == "0"))
+```
+
+```{r brms-fit, cache=TRUE}
+# WARNING: fitting all five models takes ~10-15 min.
+prior_c <- c(prior(normal(0,1), class = Intercept, resp = "Agrobins"),
+             prior(normal(0,1), class = Intercept, resp = "Scores"),
+             prior(normal(1,1), class = sigma,     resp = "Agrobins"),
+             prior(normal(1,1), class = sigma,     resp = "Scores"),
+             prior(lkj(2),      class = rescor))
+bf_mv <- bf(mvbind(Agrobins, Scores) ~ 1 + (1 | p | ID)) + set_rescor(TRUE)
+
+brms_fits <- lapply(subsets, function(dat)
+  brm(bf_mv, data = dat, family = gaussian, prior = prior_c,
+      chains = 4, cores = 4, iter = 6000, warmup = 2000, seed = 1, refresh = 0))
+```
+
+```{r brms-summary}
+brms_cor <- imap_dfr(brms_fits, function(fit, nm) {
+  rc <- as_draws_df(fit)[["rescor__Agrobins__Scores"]]
+  tibble(Group = nm, r = mean(rc),
+         LCI = quantile(rc, 0.025), UCI = quantile(rc, 0.975))
+})
+print(brms_cor)
+```
+
+### Alternative: MCMCglmm (no Stan/compiler required)
+
+If Stan will not compile (e.g. some macOS conda-R setups), the identical
+between-individual correlation can be obtained with `MCMCglmm`, which ships
+precompiled. This is what was used for the reproduction check.
+
+```{r mcmcglmm, cache=TRUE, eval=FALSE}
+library(MCMCglmm)
+prior_mc <- list(
+  R = list(V = diag(2), nu = 2),
+  G = list(G1 = list(V = diag(2), nu = 2,
+                     alpha.mu = c(0, 0), alpha.V = diag(2) * 1000)))
+
+fit_mv <- function(dat) {
+  dat <- filter(dat, !is.na(Agrobins), !is.na(Scores))
+  MCMCglmm(cbind(Agrobins, Scores) ~ trait - 1,
+           random = ~ us(trait):ID, rcov = ~ us(trait):units,
+           family = c("gaussian", "gaussian"),
+           data = as.data.frame(dat), prior = prior_mc,
+           nitt = 130000, burnin = 30000, thin = 100, verbose = FALSE)
+}
+set.seed(1)
+mc_fits <- lapply(subsets, fit_mv)
+
+# between-individual correlation = cov_ID / sqrt(var1_ID * var2_ID)
+mc_cor <- imap_dfr(mc_fits, function(m, nm) {
+  v   <- m$VCV
+  vaa <- v[, "traitAgrobins:traitAgrobins.ID"]
+  vss <- v[, "traitScores:traitScores.ID"]
+  cas <- v[, "traitScores:traitAgrobins.ID"]
+  r   <- cas / sqrt(vaa * vss)
+  tibble(Group = nm, r = mean(r),
+         LCI = quantile(r, 0.025), UCI = quantile(r, 0.975))
+})
+print(mc_cor)
+```
+
+# 5. Male–male competition (Table V)
+
+```{r comp-import}
+comp <- read_csv("data/COMPFIN.csv", show_col_types = FALSE)
+names(comp) <- trimws(names(comp))
+
+comp <- comp %>%
+  mutate(wot_ID_focal = factor(wot_ID_focal),
+         RivalID      = factor(`wot_Rival ID`),   # was mis-referenced as wot_ID_rival
+         wot_Bibbed   = factor(wot_Bibbed),
+         wot_type     = factor(wot_type),          # N = unmanipulated, R = colour-reversed
+         wot_pop      = factor(wot_pop),
+         wot_winner   = as.integer(wot_winner),
+         wot_aggressive = as.integer(wot_aggressive))
+```
+
+## 5.1 Contest wins — three-way interaction
+
+```{r comp-win}
+GLMMwin <- glmer(wot_winner ~ wot_Bibbed * wot_type * wot_pop +
+                   (1 | wot_ID_focal) + (1 | RivalID),
+                 data = comp, family = binomial(link = "logit"),
+                 control = glmerControl(optimizer = "bobyqa"))
+summary(GLMMwin)
+```
+
+```{r comp-win-emm}
+emm_win <- emmeans(GLMMwin, ~ wot_Bibbed * wot_type * wot_pop)
+summary(emm_win, type = "response")
+# Table V top: bib vs non-bib within population x trial type
+summary(pairs(emm_win, simple = "wot_Bibbed"), type = "response")
+# Table V bottom: unmanipulated vs colour-reversed within population x morph
+summary(pairs(emm_win, simple = "wot_type"),   type = "response")
+```
+
+## 5.2 Contest aggression — three-way interaction
+
+```{r comp-agg}
+# Same crossed focal/rival structure as the wins model (Table V).
+# NB: the rival random-effect variance is estimated at ~0 (singular fit) for
+# this response; the fixed effects are unaffected. Drop `(1|RivalID)` for a
+# non-singular fit if preferred — estimates are essentially identical.
+GLMMcompag <- glmer(wot_aggressive ~ wot_Bibbed * wot_type * wot_pop +
+                      (1 | wot_ID_focal) + (1 | RivalID),
+                    data = comp, family = binomial(link = "logit"),
+                    control = glmerControl(optimizer = "bobyqa",
+                                           optCtrl = list(maxfun = 1e5)))
+summary(GLMMcompag)
+
+# Table VI: estimated aggression probabilities and bib-vs-non-bib contrasts
+emm_agg <- emmeans(GLMMcompag, ~ wot_Bibbed | wot_type * wot_pop, type = "response")
+summary(emm_agg)
+summary(contrast(emm_agg, "revpairwise"), infer = TRUE)
+```
