@@ -21,19 +21,8 @@ knitr::opts_knit$set(root.dir = here::here())
 
 ## Notes on this cleaned version
 
-This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. Changes
-made (see accompanying `CHANGES.md` for detail):
+This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. 
 
-* Data are read from a `data/` folder with relative paths (was hard-coded
-  `~/Desktop/phd/Honours/...`).
-* Column names are trimmed on import — the raw CSV has a trailing space in
-  `"Population "`, which silently broke `pictus_shybold$Population` in the
-  original.
-* `lsmeans` (deprecated, orphaned on CRAN) replaced by `emmeans` throughout.
-* Removed a mid-analysis `install_github()` call and calls to model objects that
-  were never created (`GLMMcompnatnew`, `GLMMcompnat`).
-* Fixed the wins model random effect: the original referred to a non-existent
-  column `wot_ID_rival`; the column is `` `wot_Rival ID` ``.
 
 ```{r libraries}
 library(tidyverse)   # dplyr, readr, ggplot2, ...
@@ -91,6 +80,22 @@ summary(emm_agro, type = "response")
 summary(pairs(emm_agro, simple = "each"), type = "response")
 ```
 
+## 2.3 Per-individual behavioural means (points in Figs 2 and 3)
+
+```{r ind-means}
+# One mean per lizard, saved for the individual-level panels of Figs 2B/3B.
+agg_ind <- pictus_shybold %>%
+  group_by(ID, Population, BIB) %>%
+  summarise(mean_agg = mean(Agrobin), .groups = "drop")
+bold_ind <- pictus_shybold %>%
+  group_by(ID, Population, BIB) %>%
+  summarise(mean_bold = mean(Score, na.rm = TRUE), .groups = "drop") %>%
+  filter(!is.nan(mean_bold))
+
+write_csv(agg_ind,  here::here("output", "agg_ind.csv"))
+write_csv(bold_ind, here::here("output", "bold_ind.csv"))
+```
+
 # 3. Repeatability (Table IV)
 
 ```{r rpt-subsets}
@@ -120,34 +125,36 @@ rep_ag_B    <- rpt_agro(pictus_bib);   rep_ag_NB   <- rpt_agro(pictus_nobib)
 ```{r rpt-table}
 icc  <- function(m) m$R["R_link", "ID"]
 iccC <- function(m) as.numeric(m$CI_emp$CI_link["ID", ])
-
-rpt_summary <- tibble(
-  Trait = c(rep("Aggression", 2), rep("Boldness", 2),
-            rep("Aggression", 2), rep("Boldness", 2)),
-  Group = c("Northern","Southern","Northern","Southern",
-            "Bibbed","Non-bibbed","Bibbed","Non-bibbed"),
-  ICC = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
-                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), icc),
-  LCL = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
-                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), ~iccC(.x)[1]),
-  UCL = map_dbl(list(rep_ag_N,rep_ag_S,rep_bold_N,rep_bold_S,
-                     rep_ag_B,rep_ag_NB,rep_bold_B,rep_bold_NB), ~iccC(.x)[2]))
-print(rpt_summary)
-```
-
-### Contrasts between repeatability estimates
-
-```{r rpt-contrast}
-diff_ci <- function(m1, m2) {
-  d <- unlist(m1$R_boot_link) - unlist(m2$R_boot_link)
-  c(mean = mean(d), quantile(d, c(0.025, 0.975)))
+# Contrast = difference of the two bootstrap distributions of R (link scale),
+# summarised by its mean and the 2.5 / 97.5 % quantiles.
+grp_row <- function(trait, group, facet, m)
+  tibble(Trait = trait, Group = group, facet = facet,
+         ICC = icc(m), LCL = iccC(m)[1], UCL = iccC(m)[2])
+con_row <- function(trait, facet, m1, m2) {
+  d <- unlist(m1$R_boot_link) - unlist(m2$R_boot_link)   # m1 - m2
+  tibble(Trait = trait, Group = "Contrast", facet = facet,
+         ICC = mean(d), LCL = quantile(d, 0.025), UCL = quantile(d, 0.975))
 }
-# population contrasts
-diff_ci(rep_bold_N, rep_bold_S)   # boldness: North - South
-diff_ci(rep_ag_N,   rep_ag_S)     # aggression: North - South
-# bib contrasts
-diff_ci(rep_bold_B, rep_bold_NB)  # boldness: Bib - NoBib
-diff_ci(rep_ag_NB,  rep_ag_B)     # aggression: NoBib - Bib
+
+rpt_summary <- bind_rows(
+  # Panel A — by population (contrast = Northern - Southern)
+  grp_row("Aggression","Northern",  "By population", rep_ag_N),
+  grp_row("Aggression","Southern",  "By population", rep_ag_S),
+  con_row("Aggression",             "By population", rep_ag_N,   rep_ag_S),
+  grp_row("Boldness",  "Northern",  "By population", rep_bold_N),
+  grp_row("Boldness",  "Southern",  "By population", rep_bold_S),
+  con_row("Boldness",               "By population", rep_bold_N, rep_bold_S),
+  # Panel B — by bib (contrast = Bibbed - Non-bibbed)
+  grp_row("Aggression","Bibbed",    "By bib", rep_ag_B),
+  grp_row("Aggression","Non-bibbed","By bib", rep_ag_NB),
+  con_row("Aggression",             "By bib", rep_ag_B,   rep_ag_NB),
+  grp_row("Boldness",  "Bibbed",    "By bib", rep_bold_B),
+  grp_row("Boldness",  "Non-bibbed","By bib", rep_bold_NB),
+  con_row("Boldness",               "By bib", rep_bold_B, rep_bold_NB))
+print(as.data.frame(rpt_summary), digits = 3)
+
+# Written for R/make_figures.R (Fig 4).
+write_csv(rpt_summary, here::here("output", "icc_reproduced.csv"))
 ```
 
 # 4. Between-individual trait correlations — Bayesian bivariate models (Fig 5)
@@ -186,44 +193,15 @@ brms_cor <- imap_dfr(brms_fits, function(fit, nm) {
          LCI = quantile(rc, 0.025), UCI = quantile(rc, 0.975))
 })
 print(brms_cor)
+
+# Saved for Fig 5. `method` tags which engine produced the estimates so the
+# figure legend is correct whether you ran brms (here) or MCMCglmm (below).
+brms_cor$method <- "brms (this re-analysis)"
+write_csv(brms_cor, here::here("output", "cor_between_individual.csv"))
 ```
 
-### Alternative: MCMCglmm (no Stan/compiler required)
 
-If Stan will not compile (e.g. some macOS conda-R setups), the identical
-between-individual correlation can be obtained with `MCMCglmm`, which ships
-precompiled. This is what was used for the reproduction check.
 
-```{r mcmcglmm, cache=TRUE, eval=FALSE}
-library(MCMCglmm)
-prior_mc <- list(
-  R = list(V = diag(2), nu = 2),
-  G = list(G1 = list(V = diag(2), nu = 2,
-                     alpha.mu = c(0, 0), alpha.V = diag(2) * 1000)))
-
-fit_mv <- function(dat) {
-  dat <- filter(dat, !is.na(Agrobins), !is.na(Scores))
-  MCMCglmm(cbind(Agrobins, Scores) ~ trait - 1,
-           random = ~ us(trait):ID, rcov = ~ us(trait):units,
-           family = c("gaussian", "gaussian"),
-           data = as.data.frame(dat), prior = prior_mc,
-           nitt = 130000, burnin = 30000, thin = 100, verbose = FALSE)
-}
-set.seed(1)
-mc_fits <- lapply(subsets, fit_mv)
-
-# between-individual correlation = cov_ID / sqrt(var1_ID * var2_ID)
-mc_cor <- imap_dfr(mc_fits, function(m, nm) {
-  v   <- m$VCV
-  vaa <- v[, "traitAgrobins:traitAgrobins.ID"]
-  vss <- v[, "traitScores:traitScores.ID"]
-  cas <- v[, "traitScores:traitAgrobins.ID"]
-  r   <- cas / sqrt(vaa * vss)
-  tibble(Group = nm, r = mean(r),
-         LCI = quantile(r, 0.025), UCI = quantile(r, 0.975))
-})
-print(mc_cor)
-```
 
 # 5. Male–male competition (Table V)
 
@@ -258,6 +236,16 @@ summary(emm_win, type = "response")
 summary(pairs(emm_win, simple = "wot_Bibbed"), type = "response")
 # Table V bottom: unmanipulated vs colour-reversed within population x morph
 summary(pairs(emm_win, simple = "wot_type"),   type = "response")
+
+# Observed win proportions (points/bars in Fig 7), saved for make_figures.R
+wins_obs <- comp %>%
+  group_by(wot_type, wot_pop, wot_Bibbed) %>%
+  summarise(mean  = mean(wot_winner),
+            count = n(),
+            sum   = sum(wot_winner),
+            se    = sqrt(mean * (1 - mean) / count),
+            .groups = "drop")
+write_csv(wins_obs, here::here("output", "wins_obs.csv"))
 ```
 
 ## 5.2 Contest aggression — three-way interaction
@@ -278,4 +266,17 @@ summary(GLMMcompag)
 emm_agg <- emmeans(GLMMcompag, ~ wot_Bibbed | wot_type * wot_pop, type = "response")
 summary(emm_agg)
 summary(contrast(emm_agg, "revpairwise"), infer = TRUE)
+
+# Estimated aggression probabilities (Fig 8), with tidy labels for the figure.
+emm_agg_df <- as.data.frame(emm_agg) %>%
+  mutate(Population = as.character(wot_pop),
+         Trial = recode(as.character(wot_type),
+                        N = "Unmanipulated", R = "Colour-reversed"),
+         Morph = recode(as.character(wot_Bibbed),
+                        `0` = "Non-bibbed", `1` = "Bibbed"))
+write_csv(emm_agg_df, here::here("output", "aggression_contest_emm.csv"))
 ```
+
+
+
+## "There's only one rule that I know of, babies—God damn it, you've got to be kind." - Kurt Vonnegut 
