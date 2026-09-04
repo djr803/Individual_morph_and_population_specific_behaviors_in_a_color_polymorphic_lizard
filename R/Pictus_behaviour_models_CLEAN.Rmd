@@ -107,7 +107,8 @@ pictus_nobib <- filter(pictus_shybold, BIB == "0")
 
 ```{r rpt-fit, cache=TRUE}
 set.seed(1)
-NBOOT <- 10000   # set lower (e.g. 1000) for a quick test run
+
+NBOOT <- 1000   # set lower (e.g. 1000) for a quick test run
 
 rpt_bold <- function(dat) rpt(Score ~ (1 | ID), grname = "ID", data = dat,
                               datatype = "Poisson", link = "sqrt",
