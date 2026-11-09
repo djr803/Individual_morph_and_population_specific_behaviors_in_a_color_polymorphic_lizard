@@ -108,7 +108,7 @@ pictus_nobib <- filter(pictus_shybold, BIB == "0")
 ```{r rpt-fit, cache=TRUE}
 set.seed(1)
 
-NBOOT <- 1000   # set lower (e.g. 1000) for a quick test run
+NBOOT <- 10000   # set lower (e.g. 1000) for a quick test run
 
 rpt_bold <- function(dat) rpt(Score ~ (1 | ID), grname = "ID", data = dat,
                               datatype = "Poisson", link = "sqrt",
@@ -277,6 +277,156 @@ emm_agg_df <- as.data.frame(emm_agg) %>%
                         `0` = "Non-bibbed", `1` = "Bibbed"))
 write_csv(emm_agg_df, here::here("output", "aggression_contest_emm.csv"))
 ```
+
+
+
+
+
+
+```{r}
+# ------------------------------------------------------------
+# TASK 2: Omnibus LRTs for the three-way interactions
+# (replaces the SPSS F7,63 = ... statistics in Results)
+# ------------------------------------------------------------
+# Refit each model without the three-way term, then compare.
+# anova() on two glmer fits gives a chi-square LRT - report this
+# instead of the old F-test; it's the correct test for the same
+# question ("does the 3-way interaction matter?") given a GLMM.
+
+GLMMwin_noint <- glmer(wot_winner ~ wot_Bibbed + wot_type + wot_pop +
+                          wot_Bibbed:wot_type + wot_Bibbed:wot_pop + wot_type:wot_pop +
+                          (1 | wot_ID_focal) + (1 | RivalID),
+                        data = comp, family = binomial(link = "logit"),
+                        control = glmerControl(optimizer = "bobyqa"))
+lrt_win <- anova(GLMMwin_noint, GLMMwin)
+print(lrt_win)
+
+GLMMcompag_noint <- glmer(wot_aggressive ~ wot_Bibbed + wot_type + wot_pop +
+                             wot_Bibbed:wot_type + wot_Bibbed:wot_pop + wot_type:wot_pop +
+                             (1 | wot_ID_focal) + (1 | RivalID),
+                           data = comp, family = binomial(link = "logit"),
+                           control = glmerControl(optimizer = "bobyqa",
+                                                  optCtrl = list(maxfun = 1e5)))
+lrt_agg <- anova(GLMMcompag_noint, GLMMcompag)
+print(lrt_agg)
+```
+
+
+```{r}
+# Pull out chi-sq, df, p for direct use in the Results text
+lrt_summary <- bind_rows(
+  tibble(Model = "Wins",       Chisq = lrt_win$Chisq[2],
+         Df = lrt_win$Df[2],   p = lrt_win$`Pr(>Chisq)`[2]),
+  tibble(Model = "Aggression", Chisq = lrt_agg$Chisq[2],
+         Df = lrt_agg$Df[2],   p = lrt_agg$`Pr(>Chisq)`[2]))
+print(lrt_summary)
+write_csv(lrt_summary, here::here("output", "omnibus_lrt_results.csv"))
+```
+
+# ------------------------------------------------------------
+# TASK 3: Contest duration analysis (redone in R)
+# ------------------------------------------------------------
+# NOTE: assumes `comp` has a duration column and a pair/order
+# identifier so unmanipulated (first) and colour-reversed (second)
+# trials for the same male-pair can be matched. Adjust the column
+# names below (DURATION_COL, PAIR_COL, ORDER_COL, WINNER_COL) to
+# match your actual COMPFIN.csv headers - I don't have the file so
+# these are placeholders based on the manuscript's description of
+# N = 30 unique pairs (60 total contests).
+
+
+
+```{r}
+# Effect sizes (eta-squared) if you want to keep reporting them alongside p
+
+library(effectsize)
+
+```
+
+
+```{r}
+comp <- comp %>%
+  rename(duration = `wot_length of trial (min)`) %>%
+  mutate(pair_key = paste(
+    pmin(as.integer(as.character(wot_ID_focal)), as.integer(as.character(RivalID))),
+    pmax(as.integer(as.character(wot_ID_focal)), as.integer(as.character(RivalID))),
+    sep = "_"))
+```
+
+
+```{r}
+comp_bib_focal <- comp %>% filter(wot_Bibbed == 1)
+```
+
+
+
+
+```{r}
+# Sanity check: should be one row per contest, and pair_key x wot_type
+# should have no duplicates. If either check fails, some contest had
+# two bibbed males (or zero) and the filter approach below needs revisiting.
+stopifnot(!any(duplicated(comp_bib_focal[c("pair_key", "wot_type")])))
+```
+
+
+```{r}
+comp_dur <- comp_bib_focal %>%
+  select(pair_key, wot_type, wot_pop, duration, wot_winner) %>%
+  pivot_wider(names_from = wot_type, values_from = c(duration, wot_winner)) %>%
+  filter(!is.na(duration_N), !is.na(duration_R))   # keep only pairs run in both trial types
+
+cat("Unique pairs with both N and R trials:", nrow(comp_dur), "\n")  # manuscript expects 30
+```
+
+
+```{r}
+# 1) Are second (colour-reversed) contests longer in general? Paired test.
+shapiro.test(comp_dur$duration_R - comp_dur$duration_N)   # normality check on the paired diff
+t_general <- t.test(comp_dur$duration_R, comp_dur$duration_N, paired = TRUE)
+print(t_general)
+
+comp_dur <- comp_dur %>%
+  mutate(duration_diff = duration_R - duration_N,
+         # wot_winner here means "the bibbed male won" (rows are already
+         # filtered to the bibbed focal), so a difference between trial
+         # types means the bibbed male's outcome flipped.
+         outcome_changed = wot_winner_N != wot_winner_R,
+         # Bibbed male won trial 1, then lost or drew (no-contest -> NA) trial 2
+         bib_won_then_lost = (wot_winner_N == 1) & (wot_winner_R == 0 | is.na(wot_winner_R)))
+```
+
+
+```{r}
+# 2) Longer if the outcome changed between trials?
+fit_outcome_change <- lm(duration_diff ~ outcome_changed, data = comp_dur)
+summary(fit_outcome_change)
+anova(fit_outcome_change)
+eta_squared(fit_outcome_change)
+```
+
+
+```{r}
+# 3) Longer if the bibbed male won the first contest but not the second?
+fit_bib_lost <- lm(duration_diff ~ bib_won_then_lost, data = comp_dur)
+summary(fit_bib_lost)
+anova(fit_bib_lost)
+eta_squared(fit_bib_lost)
+```
+
+
+```{r}
+# 4) Does the duration difference depend on population? (single wot_pop
+# per pair here, since contests are staged within-population - if your
+# data actually has cross-population pairs, this needs `wot_pop_N` /
+# `wot_pop_R` kept separately instead of collapsed above)
+fit_pop <- lm(duration_diff ~ wot_pop, data = comp_dur)
+summary(fit_pop)
+anova(fit_pop)
+eta_squared(fit_pop)
+
+write_csv(comp_dur, here::here("output", "contest_duration_final.csv"))
+```
+
 
 
 
