@@ -1,4 +1,4 @@
----
+--
 title: "Ctenophorus pictus – behavioural models (cleaned)"
 author: "Daniel Ritchie"
 date: "Original 2022-04-01; revised `r format(Sys.Date())`"
@@ -21,7 +21,17 @@ knitr::opts_knit$set(root.dir = here::here())
 
 ## Notes on this cleaned version
 
-This is a tidied, runnable version of `Pictus Behaviour Models DR.Rmd`. 
+This is the single, R-only analysis script for the manuscript. Revised November 2026:
+
+* **Contests (Section 5):** population is now each male's *own* population, looked up from the
+  behavioural dataset. The `wot_pop` column in `COMPFIN.csv` is NOT used: it records the
+  population of the contest *winner* (and codes male 104 as South), so it is outcome-dependent.
+* **Duration (Section 6):** rebuilt from the full trial sheets (no-contests included). In the
+  colour-reversed sheet, `Winner bibbed?` means the winner was *displaying* a bib (i.e. the
+  naturally NON-bibbed male won); it is recoded here. All 31 repeated pairs are kept.
+* **Trait correlation (Section 4):** both the within-individual (residual) and the
+  between-individual (ID-level) correlations are extracted. Southern non-bibbed males are not
+  modelled (no aggression on any scored trial, so the correlation is undefined).
 
 
 ```{r libraries}
@@ -33,6 +43,10 @@ library(rptR)
 library(performance)
 library(patchwork)
 library(brms)
+library(effectsize)
+
+# QUICK=1 in the environment gives a fast test run (few bootstraps / iterations).
+QUICK <- nzchar(Sys.getenv("QUICK"))
 ```
 
 # 1. Import & prepare data
@@ -77,7 +91,10 @@ summary(GLMMAGRO)
 # Table II — pairwise contrasts on the response (probability) scale
 emm_agro <- emmeans(GLMMAGRO, ~ Population * BIB)
 summary(emm_agro, type = "response")
-summary(pairs(emm_agro, simple = "each"), type = "response")
+# Tukey-adjusted family of all pairwise comparisons (p-values reported in Table II)
+summary(pairs(emm_agro), type = "response")
+# Differences on the probability scale (the "delta mean" column of Table II)
+summary(pairs(regrid(emm_agro), simple = "each"))
 ```
 
 ## 2.3 Per-individual behavioural means (points in Figs 2 and 3)
@@ -96,6 +113,34 @@ write_csv(agg_ind,  here::here("output", "agg_ind.csv"))
 write_csv(bold_ind, here::here("output", "bold_ind.csv"))
 ```
 
+## 2.4 Descriptive counts quoted in the Results
+
+```{r descriptives}
+# Observations per male: aggression was recorded on every presentation, the
+# bold/shy score on a subset.
+pictus_shybold %>% group_by(ID) %>%
+  summarise(n_agg = n(), n_score = sum(!is.na(Score))) %>%
+  summarise(across(-ID, list(mean = mean, min = min, max = max)))
+
+# Males that ever showed antipredator aggression, by population
+pictus_shybold %>% group_by(ID, Population) %>%
+  summarise(any_agg = any(Agrobin == 1), .groups = "drop") %>%
+  count(Population, any_agg)
+
+# Consistently bold / shy males: 95% CI (t-based) of the male's mean score
+# excludes the global mean of all scores.
+scored      <- filter(pictus_shybold, !is.na(Score))
+global_mean <- mean(scored$Score)
+c(global_mean = global_mean, sd = sd(scored$Score), n = nrow(scored))
+bold_class <- scored %>% group_by(ID, Population, BIB) %>%
+  summarise(m = mean(Score), se = sd(Score) / sqrt(n()), n = n(), .groups = "drop") %>%
+  mutate(lo = m - qt(0.975, n - 1) * se, hi = m + qt(0.975, n - 1) * se,
+         class = case_when(hi < global_mean ~ "bold", lo > global_mean ~ "shy",
+                           TRUE ~ "average"))
+count(bold_class, Population, class)
+write_csv(bold_class, here::here("output", "bold_consistency.csv"))
+```
+
 # 3. Repeatability (Table IV)
 
 ```{r rpt-subsets}
@@ -108,18 +153,23 @@ pictus_nobib <- filter(pictus_shybold, BIB == "0")
 ```{r rpt-fit, cache=TRUE}
 set.seed(1)
 
-NBOOT <- 10000   # set lower (e.g. 1000) for a quick test run
+NBOOT <- if (QUICK) 20 else 10000
+# NB: with 10,000 bootstraps the Southern-population aggression model can stop with
+# "Response is constant" (aggression is so rare that a simulated dataset has none).
+# That estimate was obtained with nboot = 5000 (see output/icc_boot_diagnostics.csv).
 
 rpt_bold <- function(dat) rpt(Score ~ (1 | ID), grname = "ID", data = dat,
                               datatype = "Poisson", link = "sqrt",
                               nboot = NBOOT, npermut = 0)
-rpt_agro <- function(dat) rpt(Agrobin ~ (1 | ID), grname = "ID", data = dat,
-                              datatype = "Binary", link = "logit",
-                              nboot = NBOOT, npermut = 0)
+rpt_agro <- function(dat, nboot = NBOOT)
+  rpt(Agrobin ~ (1 | ID), grname = "ID", data = dat,
+      datatype = "Binary", link = "logit", nboot = nboot, npermut = 0)
 
 rep_bold_N  <- rpt_bold(pictus_north); rep_bold_S  <- rpt_bold(pictus_south)
 rep_bold_B  <- rpt_bold(pictus_bib);   rep_bold_NB <- rpt_bold(pictus_nobib)
-rep_ag_N    <- rpt_agro(pictus_north); rep_ag_S    <- rpt_agro(pictus_south)
+rep_ag_N    <- rpt_agro(pictus_north)
+rep_ag_S    <- tryCatch(rpt_agro(pictus_south),
+                        error = function(e) rpt_agro(pictus_south, nboot = NBOOT / 2))
 rep_ag_B    <- rpt_agro(pictus_bib);   rep_ag_NB   <- rpt_agro(pictus_nobib)
 ```
 
@@ -132,7 +182,9 @@ grp_row <- function(trait, group, facet, m)
   tibble(Trait = trait, Group = group, facet = facet,
          ICC = icc(m), LCL = iccC(m)[1], UCL = iccC(m)[2])
 con_row <- function(trait, facet, m1, m2) {
-  d <- unlist(m1$R_boot_link) - unlist(m2$R_boot_link)   # m1 - m2
+  b1 <- unlist(m1$R_boot_link); b2 <- unlist(m2$R_boot_link)
+  k  <- min(length(b1), length(b2))          # bootstrap counts can differ (see above)
+  d  <- b1[seq_len(k)] - b2[seq_len(k)]      # m1 - m2
   tibble(Trait = trait, Group = "Contrast", facet = facet,
          ICC = mean(d), LCL = quantile(d, 0.025), UCL = quantile(d, 0.975))
 }
@@ -158,23 +210,41 @@ print(as.data.frame(rpt_summary), digits = 3)
 write_csv(rpt_summary, here::here("output", "icc_reproduced.csv"))
 ```
 
-# 4. Between-individual trait correlations — Bayesian bivariate models (Fig 5)
+# 4. Aggression-boldness correlation: Bayesian bivariate models (Fig 5)
+
+The bivariate model estimates two different correlations:
+
+* `cor_ID__...`  the **between-individual** correlation (do males that are more aggressive on
+  average also have lower/higher average bold-shy scores?). This is the behavioural-syndrome
+  quantity.
+* `rescor__...`  the **within-individual (residual)** correlation (on the occasions a given male
+  was aggressive, was his score on that same presentation lower/higher than his own average?).
+
+Only presentations with both a score and an aggression record enter the model (675 rows).
+`Score` runs 0 = boldest to 3 = shyest, so a negative correlation means aggression goes with
+*bolder* (later-fleeing) responses.
 
 ```{r brms-prep}
 pictus_shybold <- pictus_shybold %>%
   mutate(Agrobins = as.numeric(scale(Agrobin)),
          Scores   = as.numeric(scale(Score)))
 
+# Aggression events available to each model (scored presentations only)
+pictus_shybold %>% filter(!is.na(Score)) %>%
+  group_by(Population, BIB) %>%
+  summarise(n_obs = n(), n_agg = sum(Agrobin), .groups = "drop")
+
+# Southern non-bibbed males never showed aggression on a scored presentation, so
+# their aggression response is constant and no correlation can be estimated.
 subsets <- list(
   Global      = pictus_shybold,
   North_Bib   = filter(pictus_shybold, Population == "North", BIB == "1"),
   North_NoBib = filter(pictus_shybold, Population == "North", BIB == "0"),
-  South_Bib   = filter(pictus_shybold, Population == "South", BIB == "1"),
-  South_NoBib = filter(pictus_shybold, Population == "South", BIB == "0"))
+  South_Bib   = filter(pictus_shybold, Population == "South", BIB == "1"))
 ```
 
 ```{r brms-fit, cache=TRUE}
-# WARNING: fitting all five models takes ~10-15 min.
+# WARNING: fitting all four models takes ~10-15 min.
 prior_c <- c(prior(normal(0,1), class = Intercept, resp = "Agrobins"),
              prior(normal(0,1), class = Intercept, resp = "Scores"),
              prior(normal(1,1), class = sigma,     resp = "Agrobins"),
@@ -184,250 +254,232 @@ bf_mv <- bf(mvbind(Agrobins, Scores) ~ 1 + (1 | p | ID)) + set_rescor(TRUE)
 
 brms_fits <- lapply(subsets, function(dat)
   brm(bf_mv, data = dat, family = gaussian, prior = prior_c,
-      chains = 4, cores = 4, iter = 6000, warmup = 2000, seed = 1, refresh = 0))
+      chains = 4, cores = 4, iter = if (QUICK) 1000 else 6000,
+      warmup = if (QUICK) 500 else 2000, seed = 1, refresh = 0))
 ```
 
 ```{r brms-summary}
 brms_cor <- imap_dfr(brms_fits, function(fit, nm) {
-  rc <- as_draws_df(fit)[["rescor__Agrobins__Scores"]]
-  tibble(Group = nm, r = mean(rc),
-         LCI = quantile(rc, 0.025), UCI = quantile(rc, 0.975))
+  dr <- as_draws_df(fit)
+  one <- function(v, level) tibble(Group = nm, level = level, r = mean(v),
+                                   LCI = quantile(v, 0.025), UCI = quantile(v, 0.975))
+  bind_rows(
+    one(dr[["rescor__Agrobins__Scores"]], "Within-individual (residual)"),
+    one(dr[["cor_ID__Agrobins_Intercept__Scores_Intercept"]], "Between-individual"))
 })
 print(brms_cor)
-
-# Saved for Fig 5. `method` tags which engine produced the estimates so the
-# figure legend is correct whether you ran brms (here) or MCMCglmm (below).
-brms_cor$method <- "brms (this re-analysis)"
-write_csv(brms_cor, here::here("output", "cor_between_individual.csv"))
+write_csv(brms_cor, here::here("output", "cor_within_between.csv"))
 ```
 
-
-
-
-# 5. Male–male competition (Table V)
+# 5. Male-male competition (Tables V and VI)
 
 ```{r comp-import}
 comp <- read_csv(here::here("data", "COMPFIN.csv"), show_col_types = FALSE)
 names(comp) <- trimws(names(comp))
 
+# Each male's OWN population, from the behavioural dataset (one row per male).
+# Do not use `wot_pop`: it is the population of the contest winner.
+male_pop <- pictus_shybold %>% distinct(ID, Population) %>%
+  mutate(ID = as.integer(as.character(ID)), Population = as.character(Population))
+
 comp <- comp %>%
-  mutate(wot_ID_focal = factor(wot_ID_focal),
-         RivalID      = factor(`wot_Rival ID`),   # was mis-referenced as wot_ID_rival
-         wot_Bibbed   = factor(wot_Bibbed),
-         wot_type     = factor(wot_type),          # N = unmanipulated, R = colour-reversed
-         wot_pop      = factor(wot_pop),
-         wot_winner   = as.integer(wot_winner),
+  left_join(rename(male_pop, pop_focal = Population), by = c("wot_ID_focal" = "ID")) %>%
+  left_join(rename(male_pop, pop_rival = Population), by = c("wot_Rival ID" = "ID")) %>%
+  mutate(focal_ID   = factor(wot_ID_focal),
+         RivalID    = factor(`wot_Rival ID`),
+         wot_Bibbed = factor(wot_Bibbed),
+         wot_type   = factor(wot_type),          # N = unmanipulated, R = colour-reversed
+         pop        = factor(pop_focal),
+         pairing    = ifelse(pop_focal == pop_rival, paste("Within", pop_focal), "Mixed"),
+         wot_winner     = as.integer(wot_winner),
          wot_aggressive = as.integer(wot_aggressive))
+stopifnot(!anyNA(comp$pop), !anyNA(comp$pop_rival))
+
+# How the recorded `wot_pop` relates to the males' own populations
+comp %>% summarise(matches_focal  = mean(wot_pop == pop_focal),
+                   matches_winner = mean(wot_pop == male_pop$Population[match(wot_winid, male_pop$ID)]))
+# Decisive contests by pairing (one row per contest = the bibbed male's row)
+comp %>% filter(wot_Bibbed == 1) %>% count(wot_type, pairing)
 ```
 
-## 5.1 Contest wins — three-way interaction
+## 5.1 Descriptives quoted in the Results
+
+```{r comp-desc}
+# Raw outcomes per contest, from the bibbed male's perspective
+comp %>% filter(wot_Bibbed == 1) %>% group_by(wot_type, pop) %>%
+  summarise(contests = n(), bib_wins = sum(wot_winner), bib_aggressive = sum(wot_aggressive),
+            .groups = "drop")
+comp %>% filter(wot_Bibbed == 1) %>% group_by(wot_type) %>%
+  summarise(contests = n(), bib_wins = sum(wot_winner),
+            binom_p = binom.test(sum(wot_winner), n())$p.value)
+# Aggression by morph (all decisive contests)
+comp %>% group_by(wot_Bibbed) %>% summarise(prop_aggressive = mean(wot_aggressive))
+# Did the aggressor win? (contests with exactly one aggressor)
+comp %>% group_by(wot_trialNO) %>%
+  summarise(n_aggressors = sum(wot_aggressive),
+            aggressor_won = sum(wot_aggressive == 1 & wot_winner == 1)) %>%
+  count(n_aggressors, aggressor_won)
+```
+
+## 5.2 Contest wins (Table V)
 
 ```{r comp-win}
-GLMMwin <- glmer(wot_winner ~ wot_Bibbed * wot_type * wot_pop +
-                   (1 | wot_ID_focal) + (1 | RivalID),
-                 data = comp, family = binomial(link = "logit"),
-                 control = glmerControl(optimizer = "bobyqa"))
+ctl <- glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 1e5))
+GLMMwin <- glmer(wot_winner ~ wot_Bibbed * wot_type * pop +
+                   (1 | focal_ID) + (1 | RivalID),
+                 data = comp, family = binomial(link = "logit"), control = ctl)
 summary(GLMMwin)
-```
 
-```{r comp-win-emm}
-emm_win <- emmeans(GLMMwin, ~ wot_Bibbed * wot_type * wot_pop)
+emm_win <- emmeans(GLMMwin, ~ wot_Bibbed * wot_type * pop)
 summary(emm_win, type = "response")
-# Table V top: bib vs non-bib within population x trial type
-summary(pairs(emm_win, simple = "wot_Bibbed"), type = "response")
+# Table V top: bib vs non-bib within population x trial type (tests on the logit scale)
+summary(pairs(emm_win, simple = "wot_Bibbed", reverse = TRUE), type = "response")
+summary(pairs(regrid(emm_win), simple = "wot_Bibbed", reverse = TRUE))   # delta on prob. scale
 # Table V bottom: unmanipulated vs colour-reversed within population x morph
-summary(pairs(emm_win, simple = "wot_type"),   type = "response")
+summary(pairs(emm_win, simple = "wot_type"), type = "response")
+summary(pairs(regrid(emm_win), simple = "wot_type"))
 
-# Observed win proportions (points/bars in Fig 7), saved for make_figures.R
-wins_obs <- comp %>%
-  group_by(wot_type, wot_pop, wot_Bibbed) %>%
-  summarise(mean  = mean(wot_winner),
-            count = n(),
-            sum   = sum(wot_winner),
-            se    = sqrt(mean * (1 - mean) / count),
-            .groups = "drop")
-write_csv(wins_obs, here::here("output", "wins_obs.csv"))
+write_csv(as.data.frame(summary(emm_win, type = "response")),
+          here::here("output", "wins_contest_emm.csv"))
 ```
 
-## 5.2 Contest aggression — three-way interaction
+## 5.3 Contest aggression (Table VI)
 
 ```{r comp-agg}
-# Same crossed focal/rival structure as the wins model (Table V).
-# NB: the rival random-effect variance is estimated at ~0 (singular fit) for
-# this response; the fixed effects are unaffected. Drop `(1|RivalID)` for a
-# non-singular fit if preferred — estimates are essentially identical.
-GLMMcompag <- glmer(wot_aggressive ~ wot_Bibbed * wot_type * wot_pop +
-                      (1 | wot_ID_focal) + (1 | RivalID),
-                    data = comp, family = binomial(link = "logit"),
-                    control = glmerControl(optimizer = "bobyqa",
-                                           optCtrl = list(maxfun = 1e5)))
+# NB: the rival random-effect variance is estimated at ~0 (singular fit) for this
+# response; the fixed effects are unaffected.
+GLMMcompag <- glmer(wot_aggressive ~ wot_Bibbed * wot_type * pop +
+                      (1 | focal_ID) + (1 | RivalID),
+                    data = comp, family = binomial(link = "logit"), control = ctl)
 summary(GLMMcompag)
 
-# Table VI: estimated aggression probabilities and bib-vs-non-bib contrasts
-emm_agg <- emmeans(GLMMcompag, ~ wot_Bibbed | wot_type * wot_pop, type = "response")
-summary(emm_agg)
-summary(contrast(emm_agg, "revpairwise"), infer = TRUE)
+emm_agg <- emmeans(GLMMcompag, ~ wot_Bibbed * wot_type * pop)
+summary(emm_agg, type = "response")
+summary(pairs(emm_agg, simple = "wot_Bibbed", reverse = TRUE), type = "response")
+summary(pairs(regrid(emm_agg), simple = "wot_Bibbed", reverse = TRUE))
+summary(pairs(emm_agg, simple = "wot_type"), type = "response")
+summary(pairs(regrid(emm_agg), simple = "wot_type"))
 
-# Estimated aggression probabilities (Fig 8), with tidy labels for the figure.
-emm_agg_df <- as.data.frame(emm_agg) %>%
-  mutate(Population = as.character(wot_pop),
-         Trial = recode(as.character(wot_type),
-                        N = "Unmanipulated", R = "Colour-reversed"),
-         Morph = recode(as.character(wot_Bibbed),
-                        `0` = "Non-bibbed", `1` = "Bibbed"))
-write_csv(emm_agg_df, here::here("output", "aggression_contest_emm.csv"))
+write_csv(as.data.frame(summary(emm_agg, type = "response")),
+          here::here("output", "aggression_contest_emm.csv"))
 ```
 
+## 5.4 Likelihood-ratio tests of the three-way interaction
 
-
-
-
-
-```{r}
-# ------------------------------------------------------------
-# TASK 2: Omnibus LRTs for the three-way interactions
-# (replaces the SPSS F7,63 = ... statistics in Results)
-# ------------------------------------------------------------
-# Refit each model without the three-way term, then compare.
-# anova() on two glmer fits gives a chi-square LRT - report this
-# instead of the old F-test; it's the correct test for the same
-# question ("does the 3-way interaction matter?") given a GLMM.
-
-GLMMwin_noint <- glmer(wot_winner ~ wot_Bibbed + wot_type + wot_pop +
-                          wot_Bibbed:wot_type + wot_Bibbed:wot_pop + wot_type:wot_pop +
-                          (1 | wot_ID_focal) + (1 | RivalID),
-                        data = comp, family = binomial(link = "logit"),
-                        control = glmerControl(optimizer = "bobyqa"))
-lrt_win <- anova(GLMMwin_noint, GLMMwin)
-print(lrt_win)
-
-GLMMcompag_noint <- glmer(wot_aggressive ~ wot_Bibbed + wot_type + wot_pop +
-                             wot_Bibbed:wot_type + wot_Bibbed:wot_pop + wot_type:wot_pop +
-                             (1 | wot_ID_focal) + (1 | RivalID),
-                           data = comp, family = binomial(link = "logit"),
-                           control = glmerControl(optimizer = "bobyqa",
-                                                  optCtrl = list(maxfun = 1e5)))
-lrt_agg <- anova(GLMMcompag_noint, GLMMcompag)
-print(lrt_agg)
-```
-
-
-```{r}
-# Pull out chi-sq, df, p for direct use in the Results text
+```{r comp-lrt}
+lrt_win <- anova(update(GLMMwin,    . ~ . - wot_Bibbed:wot_type:pop), GLMMwin)
+lrt_agg <- anova(update(GLMMcompag, . ~ . - wot_Bibbed:wot_type:pop), GLMMcompag)
 lrt_summary <- bind_rows(
-  tibble(Model = "Wins",       Chisq = lrt_win$Chisq[2],
-         Df = lrt_win$Df[2],   p = lrt_win$`Pr(>Chisq)`[2]),
-  tibble(Model = "Aggression", Chisq = lrt_agg$Chisq[2],
-         Df = lrt_agg$Df[2],   p = lrt_agg$`Pr(>Chisq)`[2]))
+  tibble(Model = "Wins",       Chisq = lrt_win$Chisq[2], Df = lrt_win$Df[2],
+         p = lrt_win$`Pr(>Chisq)`[2]),
+  tibble(Model = "Aggression", Chisq = lrt_agg$Chisq[2], Df = lrt_agg$Df[2],
+         p = lrt_agg$`Pr(>Chisq)`[2]))
 print(lrt_summary)
 write_csv(lrt_summary, here::here("output", "omnibus_lrt_results.csv"))
 ```
 
-# ------------------------------------------------------------
-# TASK 3: Contest duration analysis (redone in R)
-# ------------------------------------------------------------
-# NOTE: assumes `comp` has a duration column and a pair/order
-# identifier so unmanipulated (first) and colour-reversed (second)
-# trials for the same male-pair can be matched. Adjust the column
-# names below (DURATION_COL, PAIR_COL, ORDER_COL, WINNER_COL) to
-# match your actual COMPFIN.csv headers - I don't have the file so
-# these are placeholders based on the manuscript's description of
-# N = 30 unique pairs (60 total contests).
+## 5.5 Contest behaviour vs antipredator behaviour (per-male Spearman correlations)
 
-
-
-```{r}
-# Effect sizes (eta-squared) if you want to keep reporting them alongside p
-
-library(effectsize)
-
+```{r comp-vs-antipredator}
+male_means <- pictus_shybold %>% group_by(ID) %>%
+  summarise(antipred_agg = mean(Agrobin), boldness = mean(Score, na.rm = TRUE)) %>%
+  mutate(ID = as.integer(as.character(ID)))
+contest_means <- comp %>% group_by(ID = wot_ID_focal) %>%
+  summarise(contest_agg = mean(wot_aggressive), contest_win = mean(wot_winner))
+mm <- inner_join(male_means, contest_means, by = "ID")
+nrow(mm)
+cor.test(mm$contest_agg, mm$antipred_agg, method = "spearman", exact = FALSE)
+cor.test(mm$contest_agg, mm$boldness,     method = "spearman", exact = FALSE)
 ```
 
+# 6. Contest duration
 
-```{r}
-comp <- comp %>%
-  rename(duration = `wot_length of trial (min)`) %>%
-  mutate(pair_key = paste(
-    pmin(as.integer(as.character(wot_ID_focal)), as.integer(as.character(RivalID))),
-    pmax(as.integer(as.character(wot_ID_focal)), as.integer(as.character(RivalID))),
-    sep = "_"))
-```
+`COMPFIN.csv` omits no-contest trials, so duration is analysed from the full trial sheets.
 
+```{r duration-import}
+# The trial sheets were saved with old-Mac (CR-only) line endings and a byte-order mark,
+# which some readr versions read as a single line; normalise before parsing.
+read_trials <- function(file) {
+  path <- here::here("data", file)
+  txt  <- readChar(path, file.info(path)$size, useBytes = TRUE)
+  txt  <- sub("^\xef\xbb\xbf", "", txt, useBytes = TRUE)
+  txt  <- gsub("\r\n?", "\n", txt, useBytes = TRUE)
+  out  <- read_csv(I(txt), show_col_types = FALSE, name_repair = "minimal")
+  out  <- out[, names(out) != "" & !is.na(names(out))]
+  names(out) <- trimws(names(out))
+  out
+}
+dfn <- read_trials("pictusmalemaleDRJN.csv")
+dfr <- read_trials("pictusmalemaleDRJR.csv")
 
-```{r}
-comp_bib_focal <- comp %>% filter(wot_Bibbed == 1)
-```
+pair_key <- function(a, b) paste(pmin(as.integer(a), as.integer(b)),
+                                 pmax(as.integer(a), as.integer(b)), sep = "_")
 
+# Unmanipulated: the focal male is always the bibbed male; Win = 1 / 0 / 0.5 (no-contest).
+dur_N <- dfn %>%
+  transmute(pair = pair_key(Focal, Rival), bib_ID = Focal, nonbib_ID = Rival,
+            bibbed_won_N = Win, duration_N = `length of trial`)
 
+# Colour-reversed: `Winner bibbed?` = 1 when the winner was DISPLAYING a bib, i.e. the
+# naturally non-bibbed (painted yellow) male won. Recode to "naturally bibbed male won".
+dur_R <- dfr %>%
+  transmute(pair = pair_key(`Bibbed Male (naturally)`, `Non-bibbed male (Naturally)`),
+            bibbed_won_R = ifelse(`Winner bibbed?` == 0.5, 0.5, 1 - `Winner bibbed?`),
+            duration_R = `length of trial`)
 
+# Check the recoding against COMPFIN (decisive colour-reversed contests)
+chk <- comp %>% filter(wot_Bibbed == 1, wot_type == "R") %>%
+  transmute(pair = pair_key(wot_ID_focal, `wot_Rival ID`), compfin = wot_winner) %>%
+  inner_join(dur_R, by = "pair")
+stopifnot(all(chk$compfin == chk$bibbed_won_R))
 
-```{r}
-# Sanity check: should be one row per contest, and pair_key x wot_type
-# should have no duplicates. If either check fails, some contest had
-# two bibbed males (or zero) and the filter approach below needs revisiting.
-stopifnot(!any(duplicated(comp_bib_focal[c("pair_key", "wot_type")])))
-```
-
-
-```{r}
-comp_dur <- comp_bib_focal %>%
-  select(pair_key, wot_type, wot_pop, duration, wot_winner) %>%
-  pivot_wider(names_from = wot_type, values_from = c(duration, wot_winner)) %>%
-  filter(!is.na(duration_N), !is.na(duration_R))   # keep only pairs run in both trial types
-
-cat("Unique pairs with both N and R trials:", nrow(comp_dur), "\n")  # manuscript expects 30
-```
-
-
-```{r}
-# 1) Are second (colour-reversed) contests longer in general? Paired test.
-shapiro.test(comp_dur$duration_R - comp_dur$duration_N)   # normality check on the paired diff
-t_general <- t.test(comp_dur$duration_R, comp_dur$duration_N, paired = TRUE)
-print(t_general)
-
-comp_dur <- comp_dur %>%
-  mutate(duration_diff = duration_R - duration_N,
-         # wot_winner here means "the bibbed male won" (rows are already
-         # filtered to the bibbed focal), so a difference between trial
-         # types means the bibbed male's outcome flipped.
-         outcome_changed = wot_winner_N != wot_winner_R,
-         # Bibbed male won trial 1, then lost or drew (no-contest -> NA) trial 2
-         bib_won_then_lost = (wot_winner_N == 1) & (wot_winner_R == 0 | is.na(wot_winner_R)))
-```
-
-
-```{r}
-# 2) Longer if the outcome changed between trials?
-fit_outcome_change <- lm(duration_diff ~ outcome_changed, data = comp_dur)
-summary(fit_outcome_change)
-anova(fit_outcome_change)
-eta_squared(fit_outcome_change)
-```
-
-
-```{r}
-# 3) Longer if the bibbed male won the first contest but not the second?
-fit_bib_lost <- lm(duration_diff ~ bib_won_then_lost, data = comp_dur)
-summary(fit_bib_lost)
-anova(fit_bib_lost)
-eta_squared(fit_bib_lost)
-```
-
-
-```{r}
-# 4) Does the duration difference depend on population? (single wot_pop
-# per pair here, since contests are staged within-population - if your
-# data actually has cross-population pairs, this needs `wot_pop_N` /
-# `wot_pop_R` kept separately instead of collapsed above)
-fit_pop <- lm(duration_diff ~ wot_pop, data = comp_dur)
-summary(fit_pop)
-anova(fit_pop)
-eta_squared(fit_pop)
-
+comp_dur <- inner_join(dur_N, dur_R, by = "pair") %>%
+  left_join(rename(male_pop, pop_bib = Population),    by = c("bib_ID" = "ID")) %>%
+  left_join(rename(male_pop, pop_nonbib = Population), by = c("nonbib_ID" = "ID")) %>%
+  mutate(pairing = ifelse(pop_bib == pop_nonbib, paste0(pop_bib, "-", pop_nonbib), "Mixed"),
+         duration_diff     = duration_R - duration_N,
+         outcome_changed   = bibbed_won_N != bibbed_won_R,
+         bib_won_then_lost = bibbed_won_N == 1 & bibbed_won_R %in% c(0, 0.5))
+cat("Pairs run in both trial types:", nrow(comp_dur), "\n")   # 31
 write_csv(comp_dur, here::here("output", "contest_duration_final.csv"))
 ```
 
+```{r duration-tests}
+se <- function(x) sd(x) / sqrt(length(x))
+comp_dur %>% summarise(mean_N = mean(duration_N), se_N = se(duration_N),
+                       mean_R = mean(duration_R), se_R = se(duration_R))
+shapiro.test(comp_dur$duration_diff)
 
+# 1) Are second (colour-reversed) contests longer in general?
+t.test(comp_dur$duration_R, comp_dur$duration_N, paired = TRUE)
 
+# 2-4) Does the change in duration depend on (2) the bibbed male winning the first contest
+# but losing / drawing the second, (3) any change of outcome, (4) the population pairing?
+# (A one-way model on the paired difference is identical to the trial-type x predictor
+# interaction of a repeated-measures ANOVA with two levels of trial type.)
+for (v in c("bib_won_then_lost", "outcome_changed", "pairing")) {
+  fit <- lm(reformulate(v, "duration_diff"), data = comp_dur)
+  cat("\n----", v, "----\n")
+  print(anova(fit))
+  print(eta_squared(fit, ci = 0.95, alternative = "two.sided"))
+  print(comp_dur %>% group_by(.data[[v]]) %>%
+          summarise(n = n(), mean_diff = mean(duration_diff), se = se(duration_diff)))
+}
+```
+
+```{r duration-sensitivity}
+# Sensitivity: the original (SPSS) analysis used N = 30. Its paired t-test (t = 0.698) and
+# trial means (9.4 vs 10.3 min) are reproduced exactly by dropping pair 114_153; why that
+# pair was excluded is not recorded. Results for each leave-one-out sample:
+loo <- map_dfr(comp_dur$pair, function(p) {
+  d <- filter(comp_dur, pair != p)
+  tibble(dropped = p,
+         t_paired = unname(t.test(d$duration_R, d$duration_N, paired = TRUE)$statistic),
+         p_bib_won_then_lost = anova(lm(duration_diff ~ bib_won_then_lost, d))$`Pr(>F)`[1],
+         p_outcome_changed   = anova(lm(duration_diff ~ outcome_changed, d))$`Pr(>F)`[1])
+})
+range(loo$p_bib_won_then_lost); range(loo$p_outcome_changed)
+filter(loo, dropped %in% c("114_153", "102_105"))
+```
 
 ## "There's only one rule that I know of, babies—God damn it, you've got to be kind." - Kurt Vonnegut 
