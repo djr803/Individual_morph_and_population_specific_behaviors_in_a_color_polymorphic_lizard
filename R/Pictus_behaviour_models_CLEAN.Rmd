@@ -54,7 +54,7 @@ QUICK <- nzchar(Sys.getenv("QUICK"))
 ```{r import}
 pictus_shybold <- read_csv(here::here("data", "NEW pictus_shybold3.0_DJR.csv"),
                            show_col_types = FALSE)
-names(pictus_shybold) <- trimws(names(pictus_shybold))  # fix "Population "
+names(pictus_shybold) <- trimws(names(pictus_shybold))  # fix "Population " #Trial 
 
 pictus_shybold <- pictus_shybold %>%
   mutate(across(c(ID, Population, Room, BIB, Months), as.factor))
