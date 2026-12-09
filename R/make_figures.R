@@ -1,10 +1,10 @@
 # =============================================================================
-#  make_figures_BAYES.R
-#  Ctenophorus pictus behaviour study: figures for the Bayesian analysis.
+#  make_figures.R
+#  Ctenophorus pictus behaviour study: figures for the analysis.
 #
 #  Run AFTER knitting R/Pictus_behaviour_models_BAYES.Rmd, which writes the
 #  output/*.csv files this script reads. Open the project via the .Rproj, then
-#      source("R/make_figures_BAYES.R")
+#      source("R/make_figures.R")
 #  Figures are written to figures/ as 300-dpi PNGs.
 #
 #  Fig 2  Antipredator aggression and boldness by population and bib morph
@@ -198,3 +198,5 @@ fig5 <- ggplot(curves, aes(t, p, colour = trial)) +
 ggsave(file.path(FIG_DIR, "fig5_time_to_resolution.png"), fig5, width = 7.2, height = 3.6, dpi = FIG_DPI)
 
 message("All figures written to ", FIG_DIR)
+
+## Some lizard have mastered remote work: one rock, zero meetings.

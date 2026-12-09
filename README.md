@@ -78,7 +78,7 @@ to `output/`.
 | Which male is the aggressor? | Bernoulli model among contests with a single aggressor |
 
 All contest analyses use one row per contest, built from the two trial sheets, with each
-male's morph and population taken from the behavioural file.
+male's morph and population taken from the behavioral file.
 
 ---
 
@@ -130,11 +130,11 @@ install.packages(c("here", "tidyverse", "brms", "patchwork"))
    to find `data/`, `output/` and `figures/` from the repository root.
 2. Knit the analysis:
    ```r
-   rmarkdown::render("R/Pictus_behaviour_models_BAYES.Rmd")
+   rmarkdown::render("R/Pictus_behaviour_models.Rmd")
    ```
 3. Draw the figures:
    ```r
-   source("R/make_figures_BAYES.R")
+   source("R/make_figures.R")
    ```
 
 **Run time.** The script fits about twenty models. Most of the time is spent compiling them
@@ -162,3 +162,9 @@ Ritchie, D. J. *Individual, morph- and population-specific behaviours in a colou
 lizard* (*Ctenophorus pictus*). Manuscript.
 
 If you use these data or code, please cite the paper and this repository.
+
+## Bonus jokes, find these at the end of each script :)
+
+Fun fact: with five punctuation marks, a lizard can create a massive earworm.
+
+, , , , , chameleon.... 

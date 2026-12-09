@@ -1,5 +1,5 @@
 ---
-title: "Ctenophorus pictus – behavioural models (Bayesian)"
+title: "Ctenophorus pictus – behavioural models"
 author: "Daniel Ritchie"
 date: "`r format(Sys.Date())`"
 output:
@@ -14,7 +14,7 @@ knitr::opts_knit$set(root.dir = here::here())
 
 ## What this script does
 
-Every analysis in the manuscript, in one Bayesian framework (`brms` / Stan).
+Every analysis in the manuscript, in a Bayesian framework (`brms` / Stan).
 
 1. **Antipredator behaviour** – one joint model of aggression (binary) and bold/shy score
    (ordinal) gives the morph and population effects, individual repeatability, and the
@@ -232,7 +232,7 @@ unmanipulated sheet lists the two males in swapped roles, and the population col
 sheets are not reliable.
 
 ```{r contests-import}
-read_trials <- function(file) {          # sheets have old-Mac (CR) line endings and a BOM
+read_trials <- function(file) {          # sheets have (CR) line endings and a BOM
   path <- here::here("data", file)
   txt  <- readChar(path, file.info(path)$size, useBytes = TRUE)
   txt  <- sub("^\xef\xbb\xbf", "", txt, useBytes = TRUE)
@@ -367,7 +367,7 @@ Colour-reversed contests were run on average about 3 °C hotter than unmanipulat
 (they were also always second, and later in the season), so temperature and trial type are
 correlated. Three models add arena temperature (per °C) to the main model:
 
-* **(a)** temperature centred on the mean of all decisive contests. The trial-type term is
+* **(a)** temperature centered on the mean of all decisive contests. The trial-type term is
   then the difference between trial types *at the same temperature*, so the "advantage from
   displaying a bib" is adjusted for temperature;
 * **(b)** temperature centred *within* each trial type, so its effect is estimated only from
@@ -557,9 +557,8 @@ write_csv(bind_rows(mutate(time_est, part = "Time to resolution"),
 ## 2.6 Contest behaviour and antipredator behaviour (per male)
 
 ```{r contest-vs-antipredator}
-# Does a male's contest record relate to his antipredator behaviour? Bayesian rank
-# correlation is overkill for a null descriptive check; a simple model of contest wins on
-# the male's mean antipredator traits, within morph, is reported instead.
+# Does a male's contest record relate to his antipredator behaviour? A simple model of contest wins on
+# the male's mean antipredator traits, within morph, is used.
 pm <- per_male %>% filter(decisive > 0) %>%
   left_join(ind_means %>% transmute(id = as.integer(as.character(ID)), mean_agg, mean_score), by = "id") %>%
   mutate(agg_z = as.numeric(scale(mean_agg)), score_z = as.numeric(scale(mean_score)),
@@ -578,3 +577,5 @@ write_csv(link_est, here::here("output", "contest_vs_antipredator.csv"))
 ```{r session}
 sessionInfo()
 ```
+
+# Model won't converge? Leave it on a warm rock for an hour and try again.

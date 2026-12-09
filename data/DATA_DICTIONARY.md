@@ -148,3 +148,5 @@ trailing columns, which the script drops.
   (66 contests: 35 unmanipulated, 31 colour-reversed) with `bib_id`, `nonbib_id`, `outcome`
   (bibbed male won, non-bibbed male won, or no-contest), `aggressor`, `duration`, `temp`,
   `pair`, each male's population, and `pairing` (both northern, both southern, or mixed).
+  
+  
