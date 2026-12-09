@@ -1,485 +1,580 @@
---
-title: "Ctenophorus pictus – behavioural models (cleaned)"
+---
+title: "Ctenophorus pictus – behavioural models (Bayesian)"
 author: "Daniel Ritchie"
-date: "Original 2022-04-01; revised `r format(Sys.Date())`"
+date: "`r format(Sys.Date())`"
 output:
   html_document: default
-  pdf_document: default
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
-
-# Resolve all data paths from the PROJECT ROOT (the folder containing the .git
-# folder / the .Rproj file), not from wherever this .Rmd happens to sit. This
-# means the script runs correctly whether you click "Knit", "Run All", or
-# source it line-by-line, and from any sub-folder. Requires the `here` package:
-#   install.packages("here")
 library(here)
 knitr::opts_knit$set(root.dir = here::here())
 ```
 
-## Notes on this cleaned version
+## What this script does
 
-This is the single, R-only analysis script for the manuscript. Revised November 2026:
+Every analysis in the manuscript, in one Bayesian framework (`brms` / Stan).
 
-* **Contests (Section 5):** population is now each male's *own* population, looked up from the
-  behavioural dataset. The `wot_pop` column in `COMPFIN.csv` is NOT used: it records the
-  population of the contest *winner* (and codes male 104 as South), so it is outcome-dependent.
-* **Duration (Section 6):** rebuilt from the full trial sheets (no-contests included). In the
-  colour-reversed sheet, `Winner bibbed?` means the winner was *displaying* a bib (i.e. the
-  naturally NON-bibbed male won); it is recoded here. All 31 repeated pairs are kept.
-* **Trait correlation (Section 4):** both the within-individual (residual) and the
-  between-individual (ID-level) correlations are extracted. Southern non-bibbed males are not
-  modelled (no aggression on any scored trial, so the correlation is undefined).
+1. **Antipredator behaviour** – one joint model of aggression (binary) and bold/shy score
+   (ordinal) gives the morph and population effects, individual repeatability, and the
+   between-individual correlation between the two traits.
+2. **Contests** – one row per contest, built from the two trial sheets:
+   (a) who wins a decisive contest, including whether arena temperature affects it, (b) how
+   fast contests resolve and in whose favour, with no-contests treated as contests that did
+   not resolve (censored), (c) which contests end as no-contests, and (d) which male is the
+   aggressor.
 
+Fitted models are cached in `output/fits/`; delete that folder to refit from scratch.
+Set the environment variable `QUICK=1` for a fast test run (short chains, not for reporting).
 
 ```{r libraries}
-library(tidyverse)   # dplyr, readr, ggplot2, ...
-library(lme4)
-library(lmerTest)
-library(emmeans)     # replaces lsmeans
-library(rptR)
-library(performance)
-library(patchwork)
+library(tidyverse)
 library(brms)
-library(effectsize)
 
-# QUICK=1 in the environment gives a fast test run (few bootstraps / iterations).
-QUICK <- nzchar(Sys.getenv("QUICK"))
-```
+QUICK  <- nzchar(Sys.getenv("QUICK"))
+ITER   <- if (QUICK) 1000 else 4000
+WARMUP <- if (QUICK) 500  else 1000
+CHAINS <- 4
+CORES  <- min(4, parallel::detectCores())
+SEED   <- 1
+dir.create(here::here("output", "fits"), recursive = TRUE, showWarnings = FALSE)
+fit_file <- function(name) here::here("output", "fits", paste0(name, if (QUICK) "_quick"))
 
-# 1. Import & prepare data
+fit <- function(formula, data, family = NULL, prior, name, ...)
+  brm(formula, data = data, family = family, prior = prior,
+      chains = CHAINS, cores = CORES, iter = ITER, warmup = WARMUP, seed = SEED,
+      refresh = 0, control = list(adapt_delta = 0.98), file = fit_file(name), ...)
 
-```{r import}
-pictus_shybold <- read_csv(here::here("data", "NEW pictus_shybold3.0_DJR.csv"),
-                           show_col_types = FALSE)
-names(pictus_shybold) <- trimws(names(pictus_shybold))  # fix "Population "
+# Posterior summary: median, 95% credible interval, and the posterior probability that
+# the quantity is above `null` (default 0).
+ps <- function(x, label, null = 0)
+  tibble(quantity = label, estimate = median(x), lower = quantile(x, 0.025),
+         upper = quantile(x, 0.975), pr_above = mean(x > null))
 
-pictus_shybold <- pictus_shybold %>%
-  mutate(across(c(ID, Population, Room, BIB, Months), as.factor))
-
-glimpse(pictus_shybold)
-```
-
-# 2. Behavioural trait means
-
-## 2.1 Boldness — Poisson GLMM, sqrt link (Table III)
-
-```{r bold-glmm}
-GLMMBOLD <- glmer(Score ~ Population * BIB + (1 | ID),
-                  data = pictus_shybold, family = poisson(link = "sqrt"))
-summary(GLMMBOLD)
-```
-
-```{r bold-emm}
-emm_bold <- emmeans(GLMMBOLD, ~ Population * BIB)
-summary(emm_bold, type = "response")
-summary(pairs(emm_bold), type = "response")
-```
-
-## 2.2 Aggression — binomial GLMM, logit link (Table I)
-
-```{r agro-glmm}
-GLMMAGRO <- glmer(Agrobin ~ Population * BIB + (1 | ID),
-                  data = pictus_shybold, family = binomial(link = "logit"),
-                  weights = Weights)
-summary(GLMMAGRO)
-```
-
-```{r agro-emm}
-# Table II — pairwise contrasts on the response (probability) scale
-emm_agro <- emmeans(GLMMAGRO, ~ Population * BIB)
-summary(emm_agro, type = "response")
-# Tukey-adjusted family of all pairwise comparisons (p-values reported in Table II)
-summary(pairs(emm_agro), type = "response")
-# Differences on the probability scale (the "delta mean" column of Table II)
-summary(pairs(regrid(emm_agro), simple = "each"))
-```
-
-## 2.3 Per-individual behavioural means (points in Figs 2 and 3)
-
-```{r ind-means}
-# One mean per lizard, saved for the individual-level panels of Figs 2B/3B.
-agg_ind <- pictus_shybold %>%
-  group_by(ID, Population, BIB) %>%
-  summarise(mean_agg = mean(Agrobin), .groups = "drop")
-bold_ind <- pictus_shybold %>%
-  group_by(ID, Population, BIB) %>%
-  summarise(mean_bold = mean(Score, na.rm = TRUE), .groups = "drop") %>%
-  filter(!is.nan(mean_bold))
-
-write_csv(agg_ind,  here::here("output", "agg_ind.csv"))
-write_csv(bold_ind, here::here("output", "bold_ind.csv"))
-```
-
-## 2.4 Descriptive counts quoted in the Results
-
-```{r descriptives}
-# Observations per male: aggression was recorded on every presentation, the
-# bold/shy score on a subset.
-pictus_shybold %>% group_by(ID) %>%
-  summarise(n_agg = n(), n_score = sum(!is.na(Score))) %>%
-  summarise(across(-ID, list(mean = mean, min = min, max = max)))
-
-# Males that ever showed antipredator aggression, by population
-pictus_shybold %>% group_by(ID, Population) %>%
-  summarise(any_agg = any(Agrobin == 1), .groups = "drop") %>%
-  count(Population, any_agg)
-
-# Consistently bold / shy males: 95% CI (t-based) of the male's mean score
-# excludes the global mean of all scores.
-scored      <- filter(pictus_shybold, !is.na(Score))
-global_mean <- mean(scored$Score)
-c(global_mean = global_mean, sd = sd(scored$Score), n = nrow(scored))
-bold_class <- scored %>% group_by(ID, Population, BIB) %>%
-  summarise(m = mean(Score), se = sd(Score) / sqrt(n()), n = n(), .groups = "drop") %>%
-  mutate(lo = m - qt(0.975, n - 1) * se, hi = m + qt(0.975, n - 1) * se,
-         class = case_when(hi < global_mean ~ "bold", lo > global_mean ~ "shy",
-                           TRUE ~ "average"))
-count(bold_class, Population, class)
-write_csv(bold_class, here::here("output", "bold_consistency.csv"))
-```
-
-# 3. Repeatability (Table IV)
-
-```{r rpt-subsets}
-pictus_north <- filter(pictus_shybold, Population == "North")
-pictus_south <- filter(pictus_shybold, Population == "South")
-pictus_bib   <- filter(pictus_shybold, BIB == "1")
-pictus_nobib <- filter(pictus_shybold, BIB == "0")
-```
-
-```{r rpt-fit, cache=TRUE}
-set.seed(1)
-
-NBOOT <- if (QUICK) 20 else 10000
-# NB: with 10,000 bootstraps the Southern-population aggression model can stop with
-# "Response is constant" (aggression is so rare that a simulated dataset has none).
-# That estimate was obtained with nboot = 5000 (see output/icc_boot_diagnostics.csv).
-
-rpt_bold <- function(dat) rpt(Score ~ (1 | ID), grname = "ID", data = dat,
-                              datatype = "Poisson", link = "sqrt",
-                              nboot = NBOOT, npermut = 0)
-rpt_agro <- function(dat, nboot = NBOOT)
-  rpt(Agrobin ~ (1 | ID), grname = "ID", data = dat,
-      datatype = "Binary", link = "logit", nboot = nboot, npermut = 0)
-
-rep_bold_N  <- rpt_bold(pictus_north); rep_bold_S  <- rpt_bold(pictus_south)
-rep_bold_B  <- rpt_bold(pictus_bib);   rep_bold_NB <- rpt_bold(pictus_nobib)
-rep_ag_N    <- rpt_agro(pictus_north)
-rep_ag_S    <- tryCatch(rpt_agro(pictus_south),
-                        error = function(e) rpt_agro(pictus_south, nboot = NBOOT / 2))
-rep_ag_B    <- rpt_agro(pictus_bib);   rep_ag_NB   <- rpt_agro(pictus_nobib)
-```
-
-```{r rpt-table}
-icc  <- function(m) m$R["R_link", "ID"]
-iccC <- function(m) as.numeric(m$CI_emp$CI_link["ID", ])
-# Contrast = difference of the two bootstrap distributions of R (link scale),
-# summarised by its mean and the 2.5 / 97.5 % quantiles.
-grp_row <- function(trait, group, facet, m)
-  tibble(Trait = trait, Group = group, facet = facet,
-         ICC = icc(m), LCL = iccC(m)[1], UCL = iccC(m)[2])
-con_row <- function(trait, facet, m1, m2) {
-  b1 <- unlist(m1$R_boot_link); b2 <- unlist(m2$R_boot_link)
-  k  <- min(length(b1), length(b2))          # bootstrap counts can differ (see above)
-  d  <- b1[seq_len(k)] - b2[seq_len(k)]      # m1 - m2
-  tibble(Trait = trait, Group = "Contrast", facet = facet,
-         ICC = mean(d), LCL = quantile(d, 0.025), UCL = quantile(d, 0.975))
+diagnose <- function(m) {
+  np <- nuts_params(m)
+  cat("max Rhat:", round(max(rhat(m), na.rm = TRUE), 3),
+      "| min bulk ESS ratio:", round(min(neff_ratio(m), na.rm = TRUE), 2),
+      "| divergent transitions:", sum(np$Value[np$Parameter == "divergent__"]), "\n")
 }
-
-rpt_summary <- bind_rows(
-  # Panel A — by population (contrast = Northern - Southern)
-  grp_row("Aggression","Northern",  "By population", rep_ag_N),
-  grp_row("Aggression","Southern",  "By population", rep_ag_S),
-  con_row("Aggression",             "By population", rep_ag_N,   rep_ag_S),
-  grp_row("Boldness",  "Northern",  "By population", rep_bold_N),
-  grp_row("Boldness",  "Southern",  "By population", rep_bold_S),
-  con_row("Boldness",               "By population", rep_bold_N, rep_bold_S),
-  # Panel B — by bib (contrast = Bibbed - Non-bibbed)
-  grp_row("Aggression","Bibbed",    "By bib", rep_ag_B),
-  grp_row("Aggression","Non-bibbed","By bib", rep_ag_NB),
-  con_row("Aggression",             "By bib", rep_ag_B,   rep_ag_NB),
-  grp_row("Boldness",  "Bibbed",    "By bib", rep_bold_B),
-  grp_row("Boldness",  "Non-bibbed","By bib", rep_bold_NB),
-  con_row("Boldness",               "By bib", rep_bold_B, rep_bold_NB))
-print(as.data.frame(rpt_summary), digits = 3)
-
-# Written for R/make_figures.R (Fig 4).
-write_csv(rpt_summary, here::here("output", "icc_reproduced.csv"))
 ```
 
-# 4. Aggression-boldness correlation: Bayesian bivariate models (Fig 5)
+# 1. Antipredator behaviour
 
-The bivariate model estimates two different correlations:
+```{r import-behaviour}
+pictus <- read_csv(here::here("data", "NEW pictus_shybold3.0_DJR.csv"), show_col_types = FALSE)
+names(pictus) <- trimws(names(pictus))
 
-* `cor_ID__...`  the **between-individual** correlation (do males that are more aggressive on
-  average also have lower/higher average bold-shy scores?). This is the behavioural-syndrome
-  quantity.
-* `rescor__...`  the **within-individual (residual)** correlation (on the occasions a given male
-  was aggressive, was his score on that same presentation lower/higher than his own average?).
+pictus <- pictus %>%
+  mutate(date      = as.Date(DATE, "%d/%m/%Y"),
+         day_z     = as.numeric(scale(as.numeric(date))),      # test date, standardised
+         has_score = !is.na(Score),
+         ScoreO    = factor(Score, levels = 0:3, ordered = TRUE),  # 0 = boldest, 3 = shyest
+         pop_c     = ifelse(Population == "South", 0.5, -0.5),  # centred +/-0.5 coding so
+         bib_c     = ifelse(BIB == 1, 0.5, -0.5),               # priors are symmetric
+         Morph     = ifelse(BIB == 1, "Bibbed", "Non-bibbed"),
+         ID        = factor(ID))
 
-Only presentations with both a score and an aggression record enter the model (675 rows).
-`Score` runs 0 = boldest to 3 = shyest, so a negative correlation means aggression goes with
-*bolder* (later-fleeing) responses.
-
-```{r brms-prep}
-pictus_shybold <- pictus_shybold %>%
-  mutate(Agrobins = as.numeric(scale(Agrobin)),
-         Scores   = as.numeric(scale(Score)))
-
-# Aggression events available to each model (scored presentations only)
-pictus_shybold %>% filter(!is.na(Score)) %>%
-  group_by(Population, BIB) %>%
-  summarise(n_obs = n(), n_agg = sum(Agrobin), .groups = "drop")
-
-# Southern non-bibbed males never showed aggression on a scored presentation, so
-# their aggression response is constant and no correlation can be estimated.
-subsets <- list(
-  Global      = pictus_shybold,
-  North_Bib   = filter(pictus_shybold, Population == "North", BIB == "1"),
-  North_NoBib = filter(pictus_shybold, Population == "North", BIB == "0"),
-  South_Bib   = filter(pictus_shybold, Population == "South", BIB == "1"))
+males <- pictus %>% distinct(ID, Population, BIB, Morph, pop_c, bib_c)
+count(males, Population, Morph)
+pictus %>% group_by(ID) %>% summarise(n_agg = n(), n_score = sum(has_score)) %>%
+  summarise(across(-ID, list(mean = mean, min = min, max = max)))
 ```
 
-```{r brms-fit, cache=TRUE}
-# WARNING: fitting all four models takes ~10-15 min.
-prior_c <- c(prior(normal(0,1), class = Intercept, resp = "Agrobins"),
-             prior(normal(0,1), class = Intercept, resp = "Scores"),
-             prior(normal(1,1), class = sigma,     resp = "Agrobins"),
-             prior(normal(1,1), class = sigma,     resp = "Scores"),
-             prior(lkj(2),      class = rescor))
-bf_mv <- bf(mvbind(Agrobins, Scores) ~ 1 + (1 | p | ID)) + set_rescor(TRUE)
+## 1.1 Joint model of aggression and boldness
 
-brms_fits <- lapply(subsets, function(dat)
-  brm(bf_mv, data = dat, family = gaussian, prior = prior_c,
-      chains = 4, cores = 4, iter = if (QUICK) 1000 else 6000,
-      warmup = if (QUICK) 500 else 2000, seed = 1, refresh = 0))
+Aggression is Bernoulli (logit); the bold/shy score is ordinal (cumulative logit). Each has
+population, bib morph and their interaction, plus test date (lizards may habituate). Each male
+has a random intercept for each trait, and the correlation between the two intercepts is the
+**between-individual correlation**. Aggression uses all 1317 presentations; the score uses the
+675 presentations on which it was recorded.
+
+```{r behaviour-model}
+bf_agg   <- bf(Agrobin ~ pop_c * bib_c + day_z + (1 | p | ID), family = bernoulli())
+bf_score <- bf(ScoreO | subset(has_score) ~ pop_c * bib_c + day_z + (1 | p | ID),
+               family = cumulative("logit"))
+
+prior_beh <- c(
+  prior(student_t(3, 0, 2.5), class = Intercept, resp = Agrobin),
+  prior(normal(0, 1.5),       class = b,         resp = Agrobin),
+  prior(student_t(3, 0, 2.5), class = Intercept, resp = ScoreO),
+  prior(normal(0, 1.5),       class = b,         resp = ScoreO),
+  prior(normal(0, 1),         class = sd,        resp = Agrobin),
+  prior(normal(0, 1),         class = sd,        resp = ScoreO),
+  prior(lkj(2),               class = cor))
+
+m_beh <- fit(bf_agg + bf_score + set_rescor(FALSE), pictus, prior = prior_beh, name = "behaviour")
+diagnose(m_beh)
+summary(m_beh)
 ```
 
-```{r brms-summary}
-brms_cor <- imap_dfr(brms_fits, function(fit, nm) {
-  dr <- as_draws_df(fit)
-  one <- function(v, level) tibble(Group = nm, level = level, r = mean(v),
-                                   LCI = quantile(v, 0.025), UCI = quantile(v, 0.975))
-  bind_rows(
-    one(dr[["rescor__Agrobins__Scores"]], "Within-individual (residual)"),
-    one(dr[["cor_ID__Agrobins_Intercept__Scores_Intercept"]], "Between-individual"))
-})
-print(brms_cor)
-write_csv(brms_cor, here::here("output", "cor_within_between.csv"))
+```{r behaviour-estimates}
+d <- as_draws_df(m_beh)
+z <- qnorm(ppoints(101))   # grid used to average over the among-male distribution
+
+# Population-average probability of aggression on a presentation, and expected bold/shy
+# score, for each population x morph group (at the mean test date).
+eta <- function(resp, pop_c, bib_c)
+  d[[paste0("b_", resp, "_pop_c")]] * pop_c + d[[paste0("b_", resp, "_bib_c")]] * bib_c +
+  d[[paste0("b_", resp, "_pop_c:bib_c")]] * pop_c * bib_c
+p_agg <- function(pop_c, bib_c) {
+  e <- d$b_Agrobin_Intercept + eta("Agrobin", pop_c, bib_c)
+  rowMeans(plogis(outer(e, z * 0, "+") + outer(d$sd_ID__Agrobin_Intercept, z)))
+}
+e_score <- function(pop_c, bib_c) {
+  e <- eta("ScoreO", pop_c, bib_c); s <- d$sd_ID__ScoreO_Intercept
+  cum <- sapply(1:3, function(k)
+    rowMeans(plogis(d[[paste0("b_ScoreO_Intercept[", k, "]")]] - outer(e, z * 0, "+") - outer(s, z))))
+  3 - rowSums(cum)                     # E[score] = sum_k P(score > k)
+}
+grp <- tribble(~group, ~pop_c, ~bib_c,
+               "North, non-bibbed", -0.5, -0.5, "North, bibbed", -0.5, 0.5,
+               "South, non-bibbed",  0.5, -0.5, "South, bibbed",  0.5, 0.5)
+A <- pmap(grp, function(group, pop_c, bib_c) p_agg(pop_c, bib_c));   names(A) <- grp$group
+B <- pmap(grp, function(group, pop_c, bib_c) e_score(pop_c, bib_c)); names(B) <- grp$group
+
+beh_groups <- bind_rows(
+  imap_dfr(A, ~ ps(.x, .y)) %>% mutate(trait = "Aggression probability"),
+  imap_dfr(B, ~ ps(.x, .y)) %>% mutate(trait = "Expected bold/shy score")) %>% select(-pr_above)
+print(beh_groups)
+
+contrasts_for <- function(G, trait) bind_rows(
+  ps(G[["North, non-bibbed"]] - G[["South, non-bibbed"]], "North - South, non-bibbed"),
+  ps(G[["North, bibbed"]]     - G[["South, bibbed"]],     "North - South, bibbed"),
+  ps(G[["North, bibbed"]]     - G[["North, non-bibbed"]], "Bibbed - non-bibbed, North"),
+  ps(G[["South, bibbed"]]     - G[["South, non-bibbed"]], "Bibbed - non-bibbed, South"),
+  ps((G[["North, bibbed"]] + G[["North, non-bibbed"]]) / 2 -
+     (G[["South, bibbed"]] + G[["South, non-bibbed"]]) / 2, "North - South, overall"),
+  ps((G[["North, bibbed"]] + G[["South, bibbed"]]) / 2 -
+     (G[["North, non-bibbed"]] + G[["South, non-bibbed"]]) / 2, "Bibbed - non-bibbed, overall")) %>%
+  mutate(trait = trait)
+beh_contrasts <- bind_rows(
+  contrasts_for(A, "Aggression probability"),
+  contrasts_for(B, "Expected bold/shy score"),
+  ps(d$`b_Agrobin_pop_c:bib_c`, "Population x bib interaction (log-odds)") %>% mutate(trait = "Aggression probability"),
+  ps(d$`b_ScoreO_pop_c:bib_c`,  "Population x bib interaction (log-odds)") %>% mutate(trait = "Expected bold/shy score"),
+  ps(d$b_Agrobin_day_z, "Test date, per SD (log-odds)") %>% mutate(trait = "Aggression probability"),
+  ps(d$b_ScoreO_day_z,  "Test date, per SD (log-odds)") %>% mutate(trait = "Expected bold/shy score"))
+print(beh_contrasts, n = Inf)
+
+write_csv(beh_groups,    here::here("output", "behaviour_group_estimates.csv"))
+write_csv(beh_contrasts, here::here("output", "behaviour_contrasts.csv"))
+
+# Per-male raw means (points in the figure)
+ind_means <- pictus %>% group_by(ID, Population, Morph) %>%
+  summarise(mean_agg = mean(Agrobin), mean_score = mean(Score, na.rm = TRUE),
+            n_agg = n(), n_score = sum(has_score), .groups = "drop")
+write_csv(ind_means, here::here("output", "behaviour_individual_means.csv"))
 ```
 
-# 5. Male-male competition (Tables V and VI)
+## 1.2 Repeatability and the between-individual correlation
 
-```{r comp-import}
-comp <- read_csv(here::here("data", "COMPFIN.csv"), show_col_types = FALSE)
-names(comp) <- trimws(names(comp))
+Repeatability is the among-male variance as a proportion of total variance on the latent
+(logit) scale, where the residual variance is pi^2/3 for both traits. The overall values come
+from the joint model above. Group-specific values come from two further fits of the same
+model in which the among-male variances (and their correlation) are allowed to differ between
+populations, or between bib morphs.
 
-# Each male's OWN population, from the behavioural dataset (one row per male).
-# Do not use `wot_pop`: it is the population of the contest winner.
-male_pop <- pictus_shybold %>% distinct(ID, Population) %>%
-  mutate(ID = as.integer(as.character(ID)), Population = as.character(Population))
+```{r repeatability-models}
+R_lat <- function(sd) sd^2 / (sd^2 + pi^2 / 3)
 
-comp <- comp %>%
-  left_join(rename(male_pop, pop_focal = Population), by = c("wot_ID_focal" = "ID")) %>%
-  left_join(rename(male_pop, pop_rival = Population), by = c("wot_Rival ID" = "ID")) %>%
-  mutate(focal_ID   = factor(wot_ID_focal),
-         RivalID    = factor(`wot_Rival ID`),
-         wot_Bibbed = factor(wot_Bibbed),
-         wot_type   = factor(wot_type),          # N = unmanipulated, R = colour-reversed
-         pop        = factor(pop_focal),
-         pairing    = ifelse(pop_focal == pop_rival, paste("Within", pop_focal), "Mixed"),
-         wot_winner     = as.integer(wot_winner),
-         wot_aggressive = as.integer(wot_aggressive))
-stopifnot(!anyNA(comp$pop), !anyNA(comp$pop_rival))
-
-# How the recorded `wot_pop` relates to the males' own populations
-comp %>% summarise(matches_focal  = mean(wot_pop == pop_focal),
-                   matches_winner = mean(wot_pop == male_pop$Population[match(wot_winid, male_pop$ID)]))
-# Decisive contests by pairing (one row per contest = the bibbed male's row)
-comp %>% filter(wot_Bibbed == 1) %>% count(wot_type, pairing)
+by_model <- function(by, name) {
+  f_agg   <- as.formula(paste0("Agrobin ~ pop_c * bib_c + day_z + (1 | p | gr(ID, by = ", by, "))"))
+  f_score <- as.formula(paste0("ScoreO | subset(has_score) ~ pop_c * bib_c + day_z + (1 | p | gr(ID, by = ", by, "))"))
+  fit(bf(f_agg, family = bernoulli()) + bf(f_score, family = cumulative("logit")) + set_rescor(FALSE),
+      pictus, prior = prior_beh, name = name)
+}
+m_pop <- by_model("Population", "behaviour_by_population"); diagnose(m_pop)
+m_bib <- by_model("Morph",      "behaviour_by_morph");      diagnose(m_bib)
 ```
 
-## 5.1 Descriptives quoted in the Results
+```{r repeatability-estimates}
+pull_by <- function(m, levels) {
+  dd <- as_draws_df(m); v <- names(dd)
+  out <- list()
+  for (lv in levels) {
+    sa <- dd[[grep(paste0("^sd_ID__Agrobin_Intercept:.*", lv, "$"), v, value = TRUE)]]
+    sb <- dd[[grep(paste0("^sd_ID__ScoreO_Intercept:.*",  lv, "$"), v, value = TRUE)]]
+    cr <- dd[[grep(paste0("^cor_ID__Agrobin_Intercept:.*", lv, "__ScoreO_Intercept:.*", lv, "$"), v, value = TRUE)]]
+    out[[lv]] <- list(agg = R_lat(sa), score = R_lat(sb), cor = cr)
+  }
+  out
+}
+P <- pull_by(m_pop, c("North", "South")); M <- pull_by(m_bib, c("Bibbed", "Non-bibbed"))
+all_ <- list(agg = R_lat(d$sd_ID__Agrobin_Intercept), score = R_lat(d$sd_ID__ScoreO_Intercept),
+             cor = d$cor_ID__Agrobin_Intercept__ScoreO_Intercept)
 
-```{r comp-desc}
-# Raw outcomes per contest, from the bibbed male's perspective
-comp %>% filter(wot_Bibbed == 1) %>% group_by(wot_type, pop) %>%
-  summarise(contests = n(), bib_wins = sum(wot_winner), bib_aggressive = sum(wot_aggressive),
-            .groups = "drop")
-comp %>% filter(wot_Bibbed == 1) %>% group_by(wot_type) %>%
-  summarise(contests = n(), bib_wins = sum(wot_winner),
-            binom_p = binom.test(sum(wot_winner), n())$p.value)
-# Aggression by morph (all decisive contests)
-comp %>% group_by(wot_Bibbed) %>% summarise(prop_aggressive = mean(wot_aggressive))
-# Did the aggressor win? (contests with exactly one aggressor)
-comp %>% group_by(wot_trialNO) %>%
-  summarise(n_aggressors = sum(wot_aggressive),
-            aggressor_won = sum(wot_aggressive == 1 & wot_winner == 1)) %>%
-  count(n_aggressors, aggressor_won)
+rows <- function(what, label) bind_rows(
+  ps(all_[[what]], "All males"),
+  ps(P$North[[what]], "Northern"), ps(P$South[[what]], "Southern"),
+  ps(P$North[[what]] - P$South[[what]], "Northern - Southern"),
+  ps(M$Bibbed[[what]], "Bibbed"), ps(M$`Non-bibbed`[[what]], "Non-bibbed"),
+  ps(M$Bibbed[[what]] - M$`Non-bibbed`[[what]], "Bibbed - Non-bibbed")) %>% mutate(measure = label)
+repeatability <- bind_rows(rows("agg", "Repeatability: aggression"),
+                           rows("score", "Repeatability: bold/shy score"),
+                           rows("cor", "Between-individual correlation"))
+print(repeatability, n = Inf)
+write_csv(repeatability, here::here("output", "repeatability_and_correlation.csv"))
+
+# Same-presentation association (descriptive): aggression by score category.
+pictus %>% filter(has_score) %>% group_by(Score) %>%
+  summarise(presentations = n(), aggressive = sum(Agrobin), prop = mean(Agrobin))
 ```
 
-## 5.2 Contest wins (Table V)
+# 2. Male–male contests
 
-```{r comp-win}
-ctl <- glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 1e5))
-GLMMwin <- glmer(wot_winner ~ wot_Bibbed * wot_type * pop +
-                   (1 | focal_ID) + (1 | RivalID),
-                 data = comp, family = binomial(link = "logit"), control = ctl)
-summary(GLMMwin)
+## 2.1 One row per contest
 
-emm_win <- emmeans(GLMMwin, ~ wot_Bibbed * wot_type * pop)
-summary(emm_win, type = "response")
-# Table V top: bib vs non-bib within population x trial type (tests on the logit scale)
-summary(pairs(emm_win, simple = "wot_Bibbed", reverse = TRUE), type = "response")
-summary(pairs(regrid(emm_win), simple = "wot_Bibbed", reverse = TRUE))   # delta on prob. scale
-# Table V bottom: unmanipulated vs colour-reversed within population x morph
-summary(pairs(emm_win, simple = "wot_type"), type = "response")
-summary(pairs(regrid(emm_win), simple = "wot_type"))
+Built from the two trial sheets, which hold every contest including no-contests. Each male's
+morph and population are taken from the behavioural file, not from the sheets: one row of the
+unmanipulated sheet lists the two males in swapped roles, and the population columns on the
+sheets are not reliable.
 
-write_csv(as.data.frame(summary(emm_win, type = "response")),
-          here::here("output", "wins_contest_emm.csv"))
-```
-
-## 5.3 Contest aggression (Table VI)
-
-```{r comp-agg}
-# NB: the rival random-effect variance is estimated at ~0 (singular fit) for this
-# response; the fixed effects are unaffected.
-GLMMcompag <- glmer(wot_aggressive ~ wot_Bibbed * wot_type * pop +
-                      (1 | focal_ID) + (1 | RivalID),
-                    data = comp, family = binomial(link = "logit"), control = ctl)
-summary(GLMMcompag)
-
-emm_agg <- emmeans(GLMMcompag, ~ wot_Bibbed * wot_type * pop)
-summary(emm_agg, type = "response")
-summary(pairs(emm_agg, simple = "wot_Bibbed", reverse = TRUE), type = "response")
-summary(pairs(regrid(emm_agg), simple = "wot_Bibbed", reverse = TRUE))
-summary(pairs(emm_agg, simple = "wot_type"), type = "response")
-summary(pairs(regrid(emm_agg), simple = "wot_type"))
-
-write_csv(as.data.frame(summary(emm_agg, type = "response")),
-          here::here("output", "aggression_contest_emm.csv"))
-```
-
-## 5.4 Likelihood-ratio tests of the three-way interaction
-
-```{r comp-lrt}
-lrt_win <- anova(update(GLMMwin,    . ~ . - wot_Bibbed:wot_type:pop), GLMMwin)
-lrt_agg <- anova(update(GLMMcompag, . ~ . - wot_Bibbed:wot_type:pop), GLMMcompag)
-lrt_summary <- bind_rows(
-  tibble(Model = "Wins",       Chisq = lrt_win$Chisq[2], Df = lrt_win$Df[2],
-         p = lrt_win$`Pr(>Chisq)`[2]),
-  tibble(Model = "Aggression", Chisq = lrt_agg$Chisq[2], Df = lrt_agg$Df[2],
-         p = lrt_agg$`Pr(>Chisq)`[2]))
-print(lrt_summary)
-write_csv(lrt_summary, here::here("output", "omnibus_lrt_results.csv"))
-```
-
-## 5.5 Contest behaviour vs antipredator behaviour (per-male Spearman correlations)
-
-```{r comp-vs-antipredator}
-male_means <- pictus_shybold %>% group_by(ID) %>%
-  summarise(antipred_agg = mean(Agrobin), boldness = mean(Score, na.rm = TRUE)) %>%
-  mutate(ID = as.integer(as.character(ID)))
-contest_means <- comp %>% group_by(ID = wot_ID_focal) %>%
-  summarise(contest_agg = mean(wot_aggressive), contest_win = mean(wot_winner))
-mm <- inner_join(male_means, contest_means, by = "ID")
-nrow(mm)
-cor.test(mm$contest_agg, mm$antipred_agg, method = "spearman", exact = FALSE)
-cor.test(mm$contest_agg, mm$boldness,     method = "spearman", exact = FALSE)
-```
-
-# 6. Contest duration
-
-`COMPFIN.csv` omits no-contest trials, so duration is analysed from the full trial sheets.
-
-```{r duration-import}
-# The trial sheets were saved with old-Mac (CR-only) line endings and a byte-order mark,
-# which some readr versions read as a single line; normalise before parsing.
-read_trials <- function(file) {
+```{r contests-import}
+read_trials <- function(file) {          # sheets have old-Mac (CR) line endings and a BOM
   path <- here::here("data", file)
   txt  <- readChar(path, file.info(path)$size, useBytes = TRUE)
   txt  <- sub("^\xef\xbb\xbf", "", txt, useBytes = TRUE)
   txt  <- gsub("\r\n?", "\n", txt, useBytes = TRUE)
   out  <- read_csv(I(txt), show_col_types = FALSE, name_repair = "minimal")
   out  <- out[, names(out) != "" & !is.na(names(out))]
-  names(out) <- trimws(names(out))
-  out
+  names(out) <- trimws(names(out)); out
 }
-dfn <- read_trials("pictusmalemaleDRJN.csv")
-dfr <- read_trials("pictusmalemaleDRJR.csv")
+sheet_N <- read_trials("pictusmalemaleDRJN.csv") %>%
+  transmute(trial = "Unmanipulated", a = Focal, b = Rival, winner = `Winner?`,
+            aggressor = `aggressive male?`, duration = `length of trial`, temp = Temperature)
+sheet_R <- read_trials("pictusmalemaleDRJR.csv") %>%
+  transmute(trial = "Colour-reversed", a = `Bibbed Male (naturally)`, b = `Non-bibbed male (Naturally)`,
+            winner = `Winner?`, aggressor = `aggressive male?`, duration = `length of trial`,
+            temp = Temperature)
 
-pair_key <- function(a, b) paste(pmin(as.integer(a), as.integer(b)),
-                                 pmax(as.integer(a), as.integer(b)), sep = "_")
+info <- males %>% transmute(id = as.integer(as.character(ID)), Population, BIB)
+contests <- bind_rows(sheet_N, sheet_R) %>%
+  left_join(rename(info, pop_a = Population, bib_a = BIB), by = c("a" = "id")) %>%
+  left_join(rename(info, pop_b = Population, bib_b = BIB), by = c("b" = "id"))
+stopifnot(!anyNA(contests$bib_a), !anyNA(contests$bib_b),
+          all(contests$bib_a + contests$bib_b == 1))     # one male of each morph per contest
 
-# Unmanipulated: the focal male is always the bibbed male; Win = 1 / 0 / 0.5 (no-contest).
-dur_N <- dfn %>%
-  transmute(pair = pair_key(Focal, Rival), bib_ID = Focal, nonbib_ID = Rival,
-            bibbed_won_N = Win, duration_N = `length of trial`)
+contests <- contests %>%
+  mutate(bib_id    = ifelse(bib_a == 1, a, b),  nonbib_id  = ifelse(bib_a == 1, b, a),
+         pop_bib   = ifelse(bib_a == 1, pop_a, pop_b), pop_nonbib = ifelse(bib_a == 1, pop_b, pop_a),
+         winner_id = suppressWarnings(as.integer(winner)),
+         outcome   = case_when(is.na(winner_id) ~ "No-contest",
+                               winner_id == bib_id ~ "Bibbed male won",
+                               TRUE ~ "Non-bibbed male won"),
+         decisive  = outcome != "No-contest",
+         bib_won   = as.integer(outcome == "Bibbed male won"),
+         agg_id    = suppressWarnings(as.integer(aggressor)),
+         aggressor = case_when(toupper(aggressor) == "BOTH" ~ "Both",
+                               is.na(agg_id) ~ "Neither",
+                               agg_id == bib_id ~ "Bibbed male", TRUE ~ "Non-bibbed male"),
+         pair      = paste(bib_id, nonbib_id, sep = "_"),
+         pairing   = ifelse(pop_bib == pop_nonbib, paste("Both", tolower(pop_bib)), "Mixed"),
+         trial     = factor(trial, levels = c("Unmanipulated", "Colour-reversed")),
+         rev_c     = ifelse(trial == "Colour-reversed", 0.5, -0.5),
+         south_c   = ifelse(pop_bib == "South", 0.5, -0.5),
+         temp_z    = as.numeric(scale(temp)),
+         bibF = factor(bib_id), nonF = factor(nonbib_id), pairF = factor(pair)) %>%
+  select(trial, pair, bib_id, nonbib_id, pop_bib, pop_nonbib, pairing, outcome, decisive, bib_won,
+         aggressor, duration, temp, rev_c, south_c, temp_z, bibF, nonF, pairF)
+write_csv(contests, here::here("output", "contests_one_row.csv"))
 
-# Colour-reversed: `Winner bibbed?` = 1 when the winner was DISPLAYING a bib, i.e. the
-# naturally non-bibbed (painted yellow) male won. Recode to "naturally bibbed male won".
-dur_R <- dfr %>%
-  transmute(pair = pair_key(`Bibbed Male (naturally)`, `Non-bibbed male (Naturally)`),
-            bibbed_won_R = ifelse(`Winner bibbed?` == 0.5, 0.5, 1 - `Winner bibbed?`),
-            duration_R = `length of trial`)
-
-# Check the recoding against COMPFIN (decisive colour-reversed contests)
-chk <- comp %>% filter(wot_Bibbed == 1, wot_type == "R") %>%
-  transmute(pair = pair_key(wot_ID_focal, `wot_Rival ID`), compfin = wot_winner) %>%
-  inner_join(dur_R, by = "pair")
-stopifnot(all(chk$compfin == chk$bibbed_won_R))
-
-comp_dur <- inner_join(dur_N, dur_R, by = "pair") %>%
-  left_join(rename(male_pop, pop_bib = Population),    by = c("bib_ID" = "ID")) %>%
-  left_join(rename(male_pop, pop_nonbib = Population), by = c("nonbib_ID" = "ID")) %>%
-  mutate(pairing = ifelse(pop_bib == pop_nonbib, paste0(pop_bib, "-", pop_nonbib), "Mixed"),
-         duration_diff     = duration_R - duration_N,
-         outcome_changed   = bibbed_won_N != bibbed_won_R,
-         bib_won_then_lost = bibbed_won_N == 1 & bibbed_won_R %in% c(0, 0.5))
-cat("Pairs run in both trial types:", nrow(comp_dur), "\n")   # 31
-write_csv(comp_dur, here::here("output", "contest_duration_final.csv"))
+count(contests, trial, outcome) %>% pivot_wider(names_from = outcome, values_from = n)
+count(contests, trial, pairing) %>% pivot_wider(names_from = pairing, values_from = n)
+c(contests = nrow(contests), bibbed_males = n_distinct(contests$bib_id),
+  nonbibbed_males = n_distinct(contests$nonbib_id), pairs = n_distinct(contests$pair),
+  pairs_run_twice = sum(table(contests$pair) == 2))
 ```
 
-```{r duration-tests}
-se <- function(x) sd(x) / sqrt(length(x))
-comp_dur %>% summarise(mean_N = mean(duration_N), se_N = se(duration_N),
-                       mean_R = mean(duration_R), se_R = se(duration_R))
-shapiro.test(comp_dur$duration_diff)
+```{r contests-check}
+# Cross-check against COMPFIN.csv (decisive contests only; one row per male).
+compfin <- read_csv(here::here("data", "COMPFIN.csv"), show_col_types = FALSE)
+names(compfin) <- trimws(names(compfin))
+chk <- compfin %>% filter(wot_Bibbed == 1) %>%
+  transmute(pair = paste(wot_ID_focal, `wot_Rival ID`, sep = "_"),
+            trial = ifelse(wot_type == "N", "Unmanipulated", "Colour-reversed"),
+            compfin_bib_won = wot_winner, compfin_bib_agg = wot_aggressive) %>%
+  inner_join(filter(contests, decisive), by = c("pair", "trial"))
+c(decisive_in_compfin = nrow(chk), winner_agrees = sum(chk$compfin_bib_won == chk$bib_won),
+  bib_aggression_agrees = sum(chk$compfin_bib_agg == as.integer(chk$aggressor %in% c("Bibbed male", "Both"))))
+```
 
-# 1) Are second (colour-reversed) contests longer in general?
-t.test(comp_dur$duration_R, comp_dur$duration_N, paired = TRUE)
+## 2.2 Who wins a decisive contest
 
-# 2-4) Does the change in duration depend on (2) the bibbed male winning the first contest
-# but losing / drawing the second, (3) any change of outcome, (4) the population pairing?
-# (A one-way model on the paired difference is identical to the trial-type x predictor
-# interaction of a repeated-measures ANOVA with two levels of trial type.)
-for (v in c("bib_won_then_lost", "outcome_changed", "pairing")) {
-  fit <- lm(reformulate(v, "duration_diff"), data = comp_dur)
-  cat("\n----", v, "----\n")
-  print(anova(fit))
-  print(eta_squared(fit, ci = 0.95, alternative = "two.sided"))
-  print(comp_dur %>% group_by(.data[[v]]) %>%
-          summarise(n = n(), mean_diff = mean(duration_diff), se = se(duration_diff)))
+Response: the naturally bibbed male won (1/0), decisive contests only. `rev_c` is -0.5 for
+unmanipulated and +0.5 for colour-reversed trials, so:
+
+* the intercept is the bibbed male's advantage **averaged over the two trial types**: the part
+  that does not depend on which colour he is showing (intrinsic to the male);
+* minus half the `rev_c` coefficient is the advantage that comes from **displaying a bib**
+  (it adds to the intrinsic advantage in unmanipulated trials and opposes it after reversal).
+
+Random intercepts: bibbed male, non-bibbed male (crossed), and the pair (repeat meetings).
+
+```{r win-model}
+prior_con <- c(prior(normal(0, 1.5), class = Intercept), prior(normal(0, 1), class = b),
+               prior(normal(0, 1), class = sd))
+dec <- filter(contests, decisive)
+m_win <- fit(bib_won ~ rev_c + (1 | bibF) + (1 | nonF) + (1 | pairF), dec, bernoulli(),
+             prior_con, "win")
+diagnose(m_win); summary(m_win)
+
+win_summary <- function(m, label) {
+  w <- as_draws_df(m); a <- w$b_Intercept; b <- w$b_rev_c
+  bind_rows(ps(plogis(a - b / 2), "P(bibbed male wins), unmanipulated", null = 0.5),
+            ps(plogis(a + b / 2), "P(bibbed male wins), colour-reversed", null = 0.5),
+            ps(plogis(a + b / 2) - plogis(a - b / 2), "Change in P(bibbed male wins) after reversal"),
+            ps(a,      "Intrinsic advantage of bibbed males (log-odds)"),
+            ps(-b / 2, "Advantage from displaying a bib (log-odds)")) %>% mutate(model = label)
 }
+win_main <- win_summary(m_win, "Main model")
+print(win_main)
+posterior_summary(m_win, variable = c("sd_bibF__Intercept", "sd_nonF__Intercept", "sd_pairF__Intercept"))
 ```
 
-```{r duration-sensitivity}
-# Sensitivity: the original (SPSS) analysis used N = 30. Its paired t-test (t = 0.698) and
-# trial means (9.4 vs 10.3 min) are reproduced exactly by dropping pair 114_153; why that
-# pair was excluded is not recorded. Results for each leave-one-out sample:
-loo <- map_dfr(comp_dur$pair, function(p) {
-  d <- filter(comp_dur, pair != p)
-  tibble(dropped = p,
-         t_paired = unname(t.test(d$duration_R, d$duration_N, paired = TRUE)$statistic),
-         p_bib_won_then_lost = anova(lm(duration_diff ~ bib_won_then_lost, d))$`Pr(>F)`[1],
-         p_outcome_changed   = anova(lm(duration_diff ~ outcome_changed, d))$`Pr(>F)`[1])
-})
-range(loo$p_bib_won_then_lost); range(loo$p_outcome_changed)
-filter(loo, dropped %in% c("114_153", "102_105"))
+```{r win-sensitivity}
+# Population of the bibbed male (secondary), within-population contests only, wider and
+# narrower priors, and no pair effect.
+m_win_pop <- fit(bib_won ~ rev_c * south_c + (1 | bibF) + (1 | nonF) + (1 | pairF), dec,
+                 bernoulli(), prior_con, "win_population")
+diagnose(m_win_pop)
+w <- as_draws_df(m_win_pop)
+pw <- function(rev, south) plogis(w$b_Intercept + w$b_rev_c * rev + w$b_south_c * south +
+                                  w$`b_rev_c:south_c` * rev * south)
+win_pop <- bind_rows(
+  ps(pw(-0.5, -0.5), "North, unmanipulated", 0.5), ps(pw(0.5, -0.5), "North, colour-reversed", 0.5),
+  ps(pw(-0.5,  0.5), "South, unmanipulated", 0.5), ps(pw(0.5,  0.5), "South, colour-reversed", 0.5),
+  ps(w$b_south_c, "South - North, bibbed advantage (log-odds)"),
+  ps(w$`b_rev_c:south_c`, "South - North, effect of reversal (log-odds)")) %>%
+  mutate(model = "Bibbed male's population")
+print(win_pop)
+
+m_win_within <- fit(bib_won ~ rev_c + (1 | bibF) + (1 | nonF) + (1 | pairF),
+                    filter(dec, pairing != "Mixed"), bernoulli(), prior_con, "win_within")
+m_win_wide   <- fit(bib_won ~ rev_c + (1 | bibF) + (1 | nonF) + (1 | pairF), dec, bernoulli(),
+                    c(prior(normal(0, 5), class = Intercept), prior(normal(0, 5), class = b),
+                      prior(normal(0, 2.5), class = sd)), "win_wide")
+m_win_nopair <- fit(bib_won ~ rev_c + (1 | bibF) + (1 | nonF), dec, bernoulli(), prior_con, "win_nopair")
+win_sens <- bind_rows(win_main, win_summary(m_win_within, "Within-population contests only"),
+                      win_summary(m_win_wide, "Wide priors"), win_summary(m_win_nopair, "No pair effect"))
+print(win_sens, n = Inf)
 ```
 
-## "There's only one rule that I know of, babies—God damn it, you've got to be kind." - Kurt Vonnegut 
+### Arena temperature and who wins
+
+Colour-reversed contests were run on average about 3 °C hotter than unmanipulated contests
+(they were also always second, and later in the season), so temperature and trial type are
+correlated. Three models add arena temperature (per °C) to the main model:
+
+* **(a)** temperature centred on the mean of all decisive contests. The trial-type term is
+  then the difference between trial types *at the same temperature*, so the "advantage from
+  displaying a bib" is adjusted for temperature;
+* **(b)** temperature centred *within* each trial type, so its effect is estimated only from
+  variation within trial types and is not confounded with trial type;
+* **(c)** as (a), contests between males of the same population only.
+
+```{r win-temperature}
+dec <- dec %>% mutate(temp_c = temp - mean(temp)) %>%
+  group_by(trial) %>% mutate(temp_w = temp - mean(temp)) %>% ungroup()
+
+# Descriptives: temperature by trial type and outcome, and temperature vs test date.
+# (Dates are only recorded in COMPFIN.csv, i.e. for decisive contests.)
+contest_dates <- compfin %>% filter(wot_Bibbed == 1) %>%
+  transmute(pair  = paste(wot_ID_focal, `wot_Rival ID`, sep = "_"),
+            trial = ifelse(wot_type == "N", "Unmanipulated", "Colour-reversed"),
+            date  = as.Date(wot_Date, "%d/%m/%Y"))
+dec_dates <- left_join(dec, contest_dates, by = c("pair", "trial"))
+stopifnot(!anyNA(dec_dates$date))
+temp_desc <- dec_dates %>% group_by(trial) %>%
+  summarise(contests = n(), mean_temp = mean(temp), sd_temp = sd(temp),
+            min_temp = min(temp), max_temp = max(temp),
+            mean_temp_bib_won = mean(temp[bib_won == 1]),
+            mean_temp_nonbib_won = mean(temp[bib_won == 0]),
+            first_date = min(date), last_date = max(date),
+            r_temp_date = cor(as.numeric(date), temp))
+print(temp_desc)
+write_csv(temp_desc, here::here("output", "contest_temperature_descriptives.csv"))
+c(mean_temp_decisive = mean(dec$temp), r_trialtype_temp = cor(dec$rev_c, dec$temp))
+
+m_win_temp      <- fit(bib_won ~ rev_c + temp_c + (1 | bibF) + (1 | nonF) + (1 | pairF), dec,
+                       bernoulli(), prior_con, "win_temp")
+m_win_temp_wt   <- fit(bib_won ~ rev_c + temp_w + (1 | bibF) + (1 | nonF) + (1 | pairF), dec,
+                       bernoulli(), prior_con, "win_temp_within_type")
+m_win_temp_same <- fit(bib_won ~ rev_c + temp_c + (1 | bibF) + (1 | nonF) + (1 | pairF),
+                       filter(dec, pairing != "Mixed"), bernoulli(), prior_con, "win_temp_same_pop")
+diagnose(m_win_temp); diagnose(m_win_temp_wt); diagnose(m_win_temp_same)
+
+slope <- function(m, coef, label, model) {
+  x <- as_draws_df(m)[[coef]]
+  bind_rows(ps(x, paste0(label, " (log-odds per degC)")),
+            ps(exp(x), paste0(label, " (odds ratio per degC)"), null = 1)) %>% mutate(model = model)
+}
+win_temp <- bind_rows(
+  win_summary(m_win_temp, "Adjusted for temperature"),
+  slope(m_win_temp, "b_temp_c", "Temperature", "Adjusted for temperature"),
+  slope(m_win_temp_wt, "b_temp_w", "Temperature within trial type", "Temperature within trial type"),
+  ps(as_draws_df(m_win_temp_wt)$b_rev_c, "Colour-reversed - unmanipulated (log-odds)") %>%
+    mutate(model = "Temperature within trial type"),
+  slope(m_win_temp_same, "b_temp_c", "Temperature", "Adjusted for temperature, within-population contests only"),
+  win_summary(m_win_temp_same, "Adjusted for temperature, within-population contests only"))
+print(win_temp, n = Inf)
+write_csv(bind_rows(win_sens, win_pop, win_temp), here::here("output", "contest_win_estimates.csv"))
+
+# Predicted probability that the bibbed male wins across the observed temperature range of
+# each trial type, for a typical pair (random effects at zero), from model (a).
+grid <- dec %>% group_by(trial, rev_c) %>%
+  reframe(temp = seq(min(temp), max(temp), length.out = 40)) %>%
+  mutate(temp_c = temp - mean(dec$temp))
+ep <- posterior_epred(m_win_temp, newdata = grid, re_formula = NA)
+temp_curve <- grid %>% mutate(estimate = apply(ep, 2, median),
+                              lower = apply(ep, 2, quantile, 0.025),
+                              upper = apply(ep, 2, quantile, 0.975)) %>% select(-temp_c)
+write_csv(temp_curve, here::here("output", "contest_temperature_curve.csv"))
+
+# Sensitivity of the comparison: does adding temperature improve out-of-sample prediction?
+loo_compare(loo(m_win), loo(m_win_temp))
+```
+
+## 2.3 How fast contests resolve, and in whose favour
+
+Duration is the time until one male wins. A no-contest is a trial that ended without either
+male winning, so its duration is a lower bound on the time to resolution (right-censored).
+Three Weibull time-to-event models share the same structure:
+
+* resolution by either male (no-contests censored);
+* a win by the bibbed male (no-contests and non-bibbed wins censored);
+* a win by the non-bibbed male (no-contests and bibbed wins censored).
+
+The last two are cause-specific hazards. Effects are reported as hazard ratios: above 1 means
+that outcome arrives faster.
+
+```{r time-models}
+prior_tt <- c(prior(normal(2.7, 1), class = Intercept), prior(normal(0, 1), class = b),
+              prior(normal(0, 1), class = sd), prior(gamma(2, 1), class = shape))
+tt <- contests %>% mutate(cens_any = as.integer(!decisive),
+                          cens_bib = as.integer(outcome != "Bibbed male won"),
+                          cens_non = as.integer(outcome != "Non-bibbed male won"))
+f_tt <- function(cens) as.formula(paste0("duration | cens(", cens, ") ~ rev_c + (1 | bibF) + (1 | nonF) + (1 | pairF)"))
+m_t_any <- fit(f_tt("cens_any"), tt, weibull(), prior_tt, "time_any"); diagnose(m_t_any)
+m_t_bib <- fit(f_tt("cens_bib"), tt, weibull(), prior_tt, "time_bib"); diagnose(m_t_bib)
+m_t_non <- fit(f_tt("cens_non"), tt, weibull(), prior_tt, "time_non"); diagnose(m_t_non)
+m_t_temp <- fit(duration | cens(cens_any) ~ rev_c + temp_z + (1 | bibF) + (1 | nonF) + (1 | pairF),
+                tt, weibull(), prior_tt, "time_any_temp"); diagnose(m_t_temp)
+
+# brms' Weibull models log(mean time); hazard ratio = exp(-coefficient * shape).
+hr <- function(m, coef = "b_rev_c") { x <- as_draws_df(m); exp(-x[[coef]] * x$shape) }
+time_est <- bind_rows(
+  ps(hr(m_t_any), "Hazard ratio, any resolution: reversed vs unmanipulated", 1),
+  ps(hr(m_t_bib), "Hazard ratio, bibbed male wins: reversed vs unmanipulated", 1),
+  ps(hr(m_t_non), "Hazard ratio, non-bibbed male wins: reversed vs unmanipulated", 1),
+  ps(hr(m_t_temp), "Hazard ratio, any resolution: reversed vs unmanipulated, adjusted for temperature", 1),
+  ps(hr(m_t_temp, "b_temp_z"), "Hazard ratio, any resolution: per SD of temperature", 1))
+print(time_est)
+
+contests %>% group_by(trial, outcome) %>%
+  summarise(n = n(), mean_min = mean(duration), min = min(duration), max = max(duration), .groups = "drop")
+contests %>% group_by(trial) %>% summarise(mean_temp = mean(temp), sd_temp = sd(temp))
+```
+
+## 2.4 No-contests
+
+```{r nocontest-model}
+contests <- contests %>% mutate(no_contest = as.integer(!decisive))
+m_nc <- fit(no_contest ~ rev_c + south_c + (1 | bibF) + (1 | nonF), contests, bernoulli(),
+            prior_con, "nocontest")
+diagnose(m_nc)
+n <- as_draws_df(m_nc)
+nc_est <- bind_rows(
+  ps(plogis(n$b_Intercept - n$b_rev_c / 2), "P(no-contest), unmanipulated"),
+  ps(plogis(n$b_Intercept + n$b_rev_c / 2), "P(no-contest), colour-reversed"),
+  ps(n$b_rev_c,   "Reversed - unmanipulated (log-odds)"),
+  ps(n$b_south_c, "Southern - northern bibbed male (log-odds)"),
+  ps(n$sd_bibF__Intercept, "SD among bibbed males (log-odds)"),
+  ps(n$sd_nonF__Intercept, "SD among non-bibbed males (log-odds)"),
+  ps(n$sd_bibF__Intercept - n$sd_nonF__Intercept, "SD bibbed - SD non-bibbed"))
+print(nc_est)
+
+# Descriptives: who is involved, and what happened at the first meeting
+contests %>% filter(!decisive) %>% count(pop_bib, trial)
+contests %>% filter(!decisive) %>% count(aggressor)
+per_male <- bind_rows(
+  contests %>% transmute(id = bib_id, morph = "Bibbed", decisive, won = outcome == "Bibbed male won"),
+  contests %>% transmute(id = nonbib_id, morph = "Non-bibbed", decisive, won = outcome == "Non-bibbed male won")) %>%
+  group_by(id, morph) %>%
+  summarise(contests = n(), no_contests = sum(!decisive), decisive = sum(decisive), wins = sum(won), .groups = "drop")
+per_male %>% group_by(morph, in_a_no_contest = no_contests > 0) %>%
+  summarise(males = n(), wins = sum(wins), decisive = sum(decisive), win_rate = wins / decisive, .groups = "drop")
+write_csv(per_male, here::here("output", "contest_per_male.csv"))
+
+transitions <- contests %>% select(pair, trial, outcome) %>%
+  pivot_wider(names_from = trial, values_from = outcome) %>%
+  filter(!is.na(Unmanipulated), !is.na(`Colour-reversed`)) %>%
+  count(Unmanipulated, `Colour-reversed`)
+print(transitions)
+write_csv(transitions, here::here("output", "contest_pair_transitions.csv"))
+```
+
+## 2.5 Which male is the aggressor
+
+```{r aggressor-model}
+count(contests, trial, aggressor) %>% pivot_wider(names_from = aggressor, values_from = n, values_fill = 0)
+# Did the aggressor win? (decisive contests with a single aggressor)
+contests %>% filter(decisive, aggressor %in% c("Bibbed male", "Non-bibbed male")) %>%
+  summarise(contests = n(),
+            aggressor_won = sum((aggressor == "Bibbed male") == (outcome == "Bibbed male won")))
+
+one_agg <- contests %>% filter(aggressor %in% c("Bibbed male", "Non-bibbed male")) %>%
+  mutate(bib_agg = as.integer(aggressor == "Bibbed male"))
+m_agg <- fit(bib_agg ~ rev_c + (1 | bibF) + (1 | nonF) + (1 | pairF), one_agg, bernoulli(),
+             prior_con, "aggressor")
+diagnose(m_agg)
+g <- as_draws_df(m_agg)
+agg_est <- bind_rows(
+  ps(plogis(g$b_Intercept - g$b_rev_c / 2), "P(bibbed male is the aggressor), unmanipulated", 0.5),
+  ps(plogis(g$b_Intercept + g$b_rev_c / 2), "P(bibbed male is the aggressor), colour-reversed", 0.5),
+  ps(plogis(g$b_Intercept + g$b_rev_c / 2) - plogis(g$b_Intercept - g$b_rev_c / 2),
+     "Change after reversal"))
+print(agg_est)
+
+# Same model with arena temperature (per degC, centred on the mean of these contests)
+one_agg <- one_agg %>% mutate(temp_c = temp - mean(temp))
+m_agg_temp <- fit(bib_agg ~ rev_c + temp_c + (1 | bibF) + (1 | nonF) + (1 | pairF), one_agg,
+                  bernoulli(), prior_con, "aggressor_temp")
+diagnose(m_agg_temp)
+gt <- as_draws_df(m_agg_temp)
+agg_est <- bind_rows(agg_est,
+  ps(gt$b_temp_c, "Temperature, per degC (log-odds), adjusted for trial type"),
+  ps(gt$b_rev_c,  "Colour-reversed - unmanipulated (log-odds), adjusted for temperature"))
+print(agg_est)
+
+write_csv(bind_rows(mutate(time_est, part = "Time to resolution"),
+                    mutate(nc_est,   part = "No-contests"),
+                    mutate(agg_est,  part = "Aggressor")),
+          here::here("output", "contest_other_estimates.csv"))
+```
+
+## 2.6 Contest behaviour and antipredator behaviour (per male)
+
+```{r contest-vs-antipredator}
+# Does a male's contest record relate to his antipredator behaviour? Bayesian rank
+# correlation is overkill for a null descriptive check; a simple model of contest wins on
+# the male's mean antipredator traits, within morph, is reported instead.
+pm <- per_male %>% filter(decisive > 0) %>%
+  left_join(ind_means %>% transmute(id = as.integer(as.character(ID)), mean_agg, mean_score), by = "id") %>%
+  mutate(agg_z = as.numeric(scale(mean_agg)), score_z = as.numeric(scale(mean_score)),
+         bib_c = ifelse(morph == "Bibbed", 0.5, -0.5))
+m_link <- fit(wins | trials(decisive) ~ bib_c + agg_z + score_z + (1 | id), pm, binomial(),
+              c(prior(normal(0, 1.5), class = Intercept), prior(normal(0, 1), class = b),
+                prior(normal(0, 1), class = sd)), "contest_vs_antipredator")
+diagnose(m_link)
+k <- as_draws_df(m_link)
+link_est <- bind_rows(ps(k$b_agg_z,   "Contest wins ~ antipredator aggression (log-odds per SD)"),
+                      ps(k$b_score_z, "Contest wins ~ bold/shy score (log-odds per SD)"))
+print(link_est)
+write_csv(link_est, here::here("output", "contest_vs_antipredator.csv"))
+```
+
+```{r session}
+sessionInfo()
+```

@@ -24,9 +24,9 @@ Four files in `data/`. Every column is described in
 | File | Rows | One row is | Contains |
 |---|---|---|---|
 | `NEW pictus_shybold3.0_DJR.csv` | 1317 | one rod presentation to one male | aggression (`Agrobin`), bold/shy score (`Score`), male `ID`, `Population`, bib morph (`BIB`) |
-| `COMPFIN.csv` | 108 | one male in one decisive contest (two rows per contest) | win (`wot_winner`), aggression (`wot_aggressive`), trial type (`wot_type`), focal and rival IDs |
-| `pictusmalemaleDRJN.csv` | 35 | one unmanipulated contest | outcome, duration, both males' IDs and populations |
-| `pictusmalemaleDRJR.csv` | 31 | one colour-reversed contest | outcome, duration, both males' IDs |
+| `pictusmalemaleDRJN.csv` | 35 | one unmanipulated contest | winner, aggressor, duration, temperature, both males' IDs |
+| `pictusmalemaleDRJR.csv` | 31 | one colour-reversed contest | winner, aggressor, duration, temperature, both males' IDs |
+| `COMPFIN.csv` | 108 | one male in one decisive contest (two rows per contest) | the decisive contests in a second format; used as a cross-check and for contest dates |
 
 **Sample.** 41 males: 21 northern (9 bibbed) and 20 southern (10 bibbed). Behavioural
 presentations ran two to three times a week over three months. Contests were staged over
@@ -40,16 +40,21 @@ about two weeks.
 - **Aggression was recorded on every presentation, boldness on about half.** All 1317
   presentations have an aggression record (about 32 per male); 675 also have a boldness
   score (about 16 per male).
-- **Use each male's own population, not `wot_pop`.** In `COMPFIN.csv`, `wot_pop` records
-  the population of the contest winner, so it depends on the outcome. The analysis script
-  looks up each male's population from the behavioural file by `ID`.
-- **Some contests pair males from different populations**: 13 of the 54 decisive contests.
+- **Take each male's morph and population from the behavioural file.** In `COMPFIN.csv`,
+  `wot_pop` records the population of the contest winner, so it depends on the outcome. On
+  the unmanipulated trial sheet, one row (male 5 against male 31) lists the two males in
+  swapped roles. The analysis script looks both up from the behavioural file by `ID`.
+- **Some contests pair males from different populations**: 16 of the 66 contests (13 of
+  the 54 decisive ones).
 - **`COMPFIN.csv` leaves out no-contests.** Trials in which neither male engaged (six per
-  trial type) appear only in the two `pictusmalemale` trial sheets, which is why contest
-  duration is analysed from those files.
+  trial type) appear only in the two `pictusmalemale` trial sheets, so every contest
+  analysis is built from those sheets. `COMPFIN.csv` is used only as a cross-check and for
+  contest dates, which the trial sheets do not record.
 - **`Winner bibbed?` in the colour-reversed sheet refers to the painted colour.** A value
   of 1 means the winner was displaying a bib during the trial, which is the naturally
-  non-bibbed male. The script recodes it to "naturally bibbed male won".
+  non-bibbed male. The script works out the outcome from the winner's ID instead.
+- **A no-contest's duration is when the trial was stopped**, not how long a contest took.
+  The analysis treats it as a lower bound on the time to resolution.
 - **The two trial sheets have old-Mac (CR-only) line endings.** The script normalises
   these on import; other software may read each file as a single line.
 
@@ -57,20 +62,23 @@ about two weeks.
 
 ## The analysis
 
-Everything is run in R from one script,
-[`R/Pictus_behaviour_models_CLEAN.Rmd`](R/Pictus_behaviour_models_CLEAN.Rmd). Figures are
-drawn by [`R/make_figures.R`](R/make_figures.R) from the files the script writes to
-`output/`.
+Everything is run in R in one Bayesian framework (`brms` / Stan), from one script,
+[`R/Pictus_behaviour_models_BAYES.Rmd`](R/Pictus_behaviour_models_BAYES.Rmd). Figures are
+drawn by [`R/make_figures_BAYES.R`](R/make_figures_BAYES.R) from the files the script writes
+to `output/`.
 
-| Question | Model | Reported in |
-|---|---|---|
-| Does antipredator aggression differ by population and bib? | binomial GLMM, `Agrobin ~ Population * BIB + (1 \| ID)` | Tables I–II, Fig 2 |
-| Does boldness differ by population and bib? | Poisson GLMM (sqrt link), `Score ~ Population * BIB + (1 \| ID)` | Table III, Fig 3 |
-| Are individuals consistent over time? | repeatability (ICC) with parametric bootstrap, `rptR` | Table IV, Fig 4 |
-| Are aggression and boldness correlated? | bivariate mixed models in `brms`, giving the within-individual and the between-individual correlation | Fig 5 |
-| Do bibbed males win more contests, and does colour reversal change that? | binomial GLMM, bib × trial type × population, focal and rival ID as crossed random effects | Table V, Fig 7 |
-| Are bibbed males more aggressive in contests? | same structure, aggression as the response | Table VI, Fig 8 |
-| Does contest duration change after colour reversal? | paired comparison and linear models on the change in duration within each pair | Results text |
+| Question | Model |
+|---|---|
+| Do antipredator aggression and boldness differ by population and bib morph? | one joint model: aggression as binary, bold/shy score as ordinal, each with population × bib and test date, and a random intercept per male for each trait |
+| Are individuals consistent, and do the two traits go together? | from the same model: repeatability of each trait and the between-individual correlation; two further fits let these differ by population or by morph |
+| Who wins a decisive contest, and does colour reversal change that? | Bernoulli model, one row per contest: did the bibbed male win, by trial type, with random effects for the bibbed male, the non-bibbed male and the pair |
+| Does arena temperature affect who wins? | the same model with arena temperature added, either as is or centred within each trial type (colour-reversed trials were hotter); also fitted to the aggressor |
+| How fast do contests resolve, and in whose favour? | Weibull time-to-event models with no-contests censored, for any resolution and for a win by each morph |
+| Which contests end as no-contests? | Bernoulli model of no-contest by trial type and population, with male effects |
+| Which male is the aggressor? | Bernoulli model among contests with a single aggressor |
+
+All contest analyses use one row per contest, built from the two trial sheets, with each
+male's morph and population taken from the behavioural file.
 
 ---
 
@@ -83,25 +91,28 @@ pictus-behaviour-repo/
 ├── pictus-behaviour.Rproj
 ├── data/
 │   ├── NEW pictus_shybold3.0_DJR.csv   antipredator aggression and bold/shy scores
-│   ├── COMPFIN.csv                     decisive male–male contests, one row per male
 │   ├── pictusmalemaleDRJN.csv          unmanipulated contest trial sheet
 │   ├── pictusmalemaleDRJR.csv          colour-reversed contest trial sheet
+│   ├── COMPFIN.csv                     decisive contests, one row per male (cross-check, dates)
 │   └── DATA_DICTIONARY.md              column-by-column description of all files
 ├── R/
-│   ├── Pictus_behaviour_models_CLEAN.Rmd   all models and tables
-│   └── make_figures.R                      all figures
+│   ├── Pictus_behaviour_models_BAYES.Rmd   all models and estimates
+│   └── make_figures_BAYES.R                all figures
 ├── output/                       written by the analysis script
-│   ├── agg_ind.csv                 per-male mean aggression (Fig 2)
-│   ├── bold_ind.csv                per-male mean boldness score (Fig 3)
-│   ├── bold_consistency.csv        which males are consistently bold or shy
-│   ├── icc_reproduced.csv          repeatability estimates and contrasts (Table IV, Fig 4)
-│   ├── icc_boot_diagnostics.csv    bootstrap samples used for each estimate
-│   ├── cor_within_between.csv      aggression–boldness correlations (Fig 5)
-│   ├── wins_contest_emm.csv        estimated win probabilities (Table V, Fig 7)
-│   ├── aggression_contest_emm.csv  estimated contest aggression (Table VI, Fig 8)
-│   ├── omnibus_lrt_results.csv     tests of the three-way interactions
-│   └── contest_duration_final.csv  paired contest durations and outcomes
-├── figures/                      300-dpi PNGs written by make_figures.R
+│   ├── behaviour_group_estimates.csv        aggression and boldness by population and morph
+│   ├── behaviour_contrasts.csv              differences between groups
+│   ├── behaviour_individual_means.csv       per-male raw means
+│   ├── repeatability_and_correlation.csv    repeatability and between-individual correlation
+│   ├── contests_one_row.csv                 the contest dataset, one row per contest
+│   ├── contest_win_estimates.csv            who wins, including sensitivity and temperature models
+│   ├── contest_temperature_descriptives.csv temperature by trial type and outcome; temperature vs date
+│   ├── contest_temperature_curve.csv        predicted win probability across arena temperature
+│   ├── contest_other_estimates.csv          time to resolution, no-contests, aggressor
+│   ├── contest_per_male.csv                 each male's contest record
+│   ├── contest_pair_transitions.csv         outcome of first and second meeting, per pair
+│   ├── contest_vs_antipredator.csv          contest success against antipredator traits
+│   └── fits/                                cached model fits (large; not tracked in git)
+├── figures/                      300-dpi PNGs written by make_figures_BAYES.R
 └── docs/                         development notes
 ```
 
@@ -109,33 +120,28 @@ pictus-behaviour-repo/
 
 ## Running the analysis
 
-Requires **R ≥ 4.3** and a working Stan toolchain for `brms`.
+Requires **R ≥ 4.3** and a working C++ toolchain for Stan (see the `brms` installation notes).
 
 ```r
-install.packages(c("here", "tidyverse", "lme4", "lmerTest", "emmeans", "rptR",
-                   "performance", "patchwork", "brms", "effectsize"))
+install.packages(c("here", "tidyverse", "brms", "patchwork"))
 ```
 
-If `rptR` is not available from CRAN for your R version, install it with
-`remotes::install_github("mastoffel/rptR")`.
-
 1. Open the project through `pictus-behaviour.Rproj`. The scripts use the `here` package
-   to find `data/`, `output/` and `figures/` from the repository root, so they run the
-   same way whether you knit, run all chunks, or step through line by line.
+   to find `data/`, `output/` and `figures/` from the repository root.
 2. Knit the analysis:
    ```r
-   rmarkdown::render("R/Pictus_behaviour_models_CLEAN.Rmd")
+   rmarkdown::render("R/Pictus_behaviour_models_BAYES.Rmd")
    ```
 3. Draw the figures:
    ```r
-   source("R/make_figures.R")
+   source("R/make_figures_BAYES.R")
    ```
 
-**Run time.** A full run takes over an hour, almost all of it the repeatability
-bootstraps (10,000 samples for each of eight models) and the four `brms` fits. Both chunks
-are cached. For a quick check that everything runs, set the environment variable
-`QUICK=1` before knitting; this uses a handful of bootstraps and short chains, and the
-resulting numbers should not be reported.
+**Run time.** The script fits about twenty models. Most of the time is spent compiling them
+(a minute or two each); sampling is quick. Fitted models are cached in `output/fits/`, so a
+second run is fast. Delete that folder to refit from scratch. For a quick check that
+everything runs, set the environment variable `QUICK=1` before knitting; this uses short
+chains, and the resulting numbers should not be reported.
 
 **If you see `'data/...' does not exist in current working directory`:** the working
 directory is the `R/` folder, not the repository root. Opening the `.Rproj` file fixes it.

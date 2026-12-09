@@ -1,356 +1,200 @@
 # =============================================================================
-#  make_figures.R
-#  Ctenophorus pictus behaviour study — figure generation (ggplot2)
+#  make_figures_BAYES.R
+#  Ctenophorus pictus behaviour study: figures for the Bayesian analysis.
 #
-#  Regenerates every manuscript figure from the analysis outputs in output/.
-#  Run AFTER knitting R/Pictus_behaviour_models_CLEAN.Rmd (which writes the
-#  output/*.csv files this script reads), OR on the output/ files shipped in
-#  the repository.
+#  Run AFTER knitting R/Pictus_behaviour_models_BAYES.Rmd, which writes the
+#  output/*.csv files this script reads. Open the project via the .Rproj, then
+#      source("R/make_figures_BAYES.R")
+#  Figures are written to figures/ as 300-dpi PNGs.
 #
-#  Usage:
-#    - Open the project via pictus-behaviour.Rproj, then:
-#        source("R/make_figures.R")
-#    - Figures are written to figures/ as 300-dpi PNGs.
-#
-#  To ALTER a figure: edit the block for that figure below. Shared colours,
-#  sizes and the base theme are defined once in the SETTINGS section so a
-#  single change propagates to every panel.
+#  Fig 2  Antipredator aggression and boldness by population and bib morph
+#  Fig 3  Repeatability and between-individual correlation
+#  Fig 4  Contest outcomes, the bibbed male's advantage, and arena temperature
+#  Fig 5  Time to contest resolution
 # =============================================================================
-
 library(here)
 library(tidyverse)
 library(patchwork)
 
-# ---- SETTINGS (edit these to restyle every figure) --------------------------
-COL_NORTH <- "#C0392B"   # Northern population
-COL_SOUTH <- "#E67E22"   # Southern population
-POP_COLS  <- c(North = COL_NORTH, South = COL_SOUTH,
-               Northern = COL_NORTH, Southern = COL_SOUTH)
+# ---- SETTINGS ---------------------------------------------------------------
+COL_NORTH <- "#B5532A"; COL_SOUTH <- "#2F6C8E"
+POP_COLS  <- c(North = COL_NORTH, South = COL_SOUTH)
+OUT_COLS  <- c("Bibbed male won" = "grey15", "No-contest" = "grey80", "Non-bibbed male won" = "grey50")
+TRIAL_COLS <- c("Unmanipulated" = "grey15", "Colour-reversed" = "#C77B1E")
+FIG_DPI <- 300
+TRIAL_LABS <- c("Unmanipulated" = "Unmanipulated", "Colour-reversed" = "Colour-\nreversed")
 
-FIG_DPI    <- 300
-POINT_SIZE <- 2.6
-LINE_SIZE  <- 0.9
+theme_set(theme_classic(base_size = 11) +
+            theme(plot.tag = element_text(face = "bold", size = 12), strip.background = element_blank(),
+                  strip.text = element_text(size = 11, hjust = 0), legend.position = "bottom",
+                  legend.title = element_blank(), axis.text = element_text(colour = "black")))
 
-# Base theme: clean, publication-style. Change once, applies everywhere.
-theme_pictus <- theme_classic(base_size = 12) +
-  theme(
-    plot.title      = element_text(face = "plain", size = 13),
-    plot.tag        = element_text(face = "bold", size = 15),
-    axis.title      = element_text(size = 12),
-    legend.position = "none",
-    strip.background = element_blank(),
-    strip.text      = element_text(face = "plain", size = 12, hjust = 0)
-  )
-theme_set(theme_pictus)
-
-FIG_DIR <- here::here("figures")
-OUT_DIR <- here::here("output")
+FIG_DIR <- here::here("figures"); OUT_DIR <- here::here("output")
 dir.create(FIG_DIR, showWarnings = FALSE)
-
-# Helper: significance brackets drawn from a small data frame (one row per bracket;
-# columns Trial, xmin, xmax, y_position, annotation). Plain segments/text are used
-# because ggsignif's manual mode merges brackets that share the same label.
-sig_brackets <- function(df, tip = 0.02) list(
-  geom_segment(data = df, aes(x = xmin, xend = xmax, y = y_position, yend = y_position),
-               inherit.aes = FALSE, colour = "black"),
-  geom_segment(data = df, aes(x = xmin, xend = xmin, y = y_position, yend = y_position - tip),
-               inherit.aes = FALSE, colour = "black"),
-  geom_segment(data = df, aes(x = xmax, xend = xmax, y = y_position, yend = y_position - tip),
-               inherit.aes = FALSE, colour = "black"),
-  geom_text(data = df, aes(x = (xmin + xmax) / 2, y = y_position + 0.04, label = annotation),
-            inherit.aes = FALSE, size = 3.3))
-
-# Helper: read an output CSV by name
 rd <- function(f) readr::read_csv(file.path(OUT_DIR, f), show_col_types = FALSE)
 
 # =============================================================================
-#  FIG 2 — Antipredator aggression by population x bib (+ individual scores)
+#  FIG 2. Antipredator behaviour: each male's raw mean (small points) and the
+#  model's population-average estimate (open circle: posterior median; bar:
+#  95% credible interval), centred on each group.
 # =============================================================================
-agg_ind <- rd("agg_ind.csv") %>%
-  mutate(group = factor(paste(Population, ifelse(BIB == 1, "Bib", "NBib")),
-                        levels = c("North NBib", "North Bib",
-                                   "South NBib", "South Bib")))
+grp_levels <- c("North, non-bibbed", "North, bibbed", "South, non-bibbed", "South, bibbed")
+grp_labels <- c("North\nnon-bibbed", "North\nbibbed", "South\nnon-bibbed", "South\nbibbed")
+ind <- rd("behaviour_individual_means.csv") %>%
+  mutate(group = factor(paste0(Population, ", ", tolower(Morph)), levels = grp_levels, labels = grp_labels))
+est <- rd("behaviour_group_estimates.csv") %>%
+  mutate(Population = word(quantity, 1, sep = ","),
+         group = factor(quantity, levels = grp_levels, labels = grp_labels))
 
-f2a <- ggplot(agg_ind, aes(group, mean_agg, fill = Population, colour = Population)) +
-  geom_violin(alpha = 0.25, colour = NA, scale = "width") +
-  geom_boxplot(width = 0.25, fill = "white", outlier.shape = NA) +
-  geom_jitter(width = 0.08, size = 1.6, alpha = 0.7) +
-  scale_fill_manual(values = POP_COLS) +
-  scale_colour_manual(values = POP_COLS) +
-  labs(x = NULL, y = "Mean aggression probability",
-       title = "Antipredator aggression by population \u00d7 bib", tag = "a")
-
-agg_rank <- agg_ind %>% arrange(Population, mean_agg) %>%
-  group_by(Population) %>% mutate(rank = row_number()) %>% ungroup() %>%
-  arrange(Population, rank) %>% mutate(x = row_number())
-
-global_bold <- mean(agg_ind$mean_agg, na.rm = TRUE)
-
-f2b <- ggplot(agg_rank, aes(x, mean_agg, colour = Population)) +
-  geom_point(size = POINT_SIZE) +
-  geom_hline(yintercept = global_bold, linetype = "dashed", colour = "black") +
-  scale_colour_manual(values = POP_COLS, name = NULL) +
-  labs(x = "Individual (ranked)", y = "Mean aggression probability",
-       title = "Individual aggression scores", tag = "b") +
-  theme(legend.position = c(0.02, 0.98), legend.justification = c(0, 1))
-
-fig2 <- f2a/f2b
-fig2
-
-ggsave(file.path(FIG_DIR, "fig2_aggression.png"), fig2,
-       width = 6, height = 6, dpi = FIG_DPI)
-
-# =============================================================================
-#  FIG 3 — Bold/shy score by population x bib (+ individual scores)
-#  Note: Score 0 = boldest, 3 = shyest. Global mean line drawn on panel b.
-# =============================================================================
-bold_ind <- rd("bold_ind.csv") %>%
-  mutate(group = factor(paste(Population, ifelse(BIB == 1, "Bib", "NBib")),
-                        levels = c("North NBib", "North Bib",
-                                   "South NBib", "South Bib")))
-global_bold <- mean(bold_ind$mean_bold, na.rm = TRUE)
-
-f3a <- ggplot(bold_ind, aes(group, mean_bold, fill = Population, colour = Population)) +
-  geom_violin(alpha = 0.25, colour = NA, scale = "width") +
-  geom_boxplot(width = 0.25, fill = "white", outlier.shape = NA) +
-  geom_jitter(width = 0.08, size = 1.6, alpha = 0.7) +
-  scale_fill_manual(values = POP_COLS) +
-  scale_colour_manual(values = POP_COLS) +
-  labs(x = NULL, y = "Mean boldness score",
-       title = "Boldness by population \u00d7 bib", tag = "a")
-
-bold_rank <- bold_ind %>% arrange(Population, mean_bold) %>%
-  group_by(Population) %>% mutate(rank = row_number()) %>% ungroup() %>%
-  arrange(Population, rank) %>% mutate(x = row_number())
-
-f3b <- ggplot(bold_rank, aes(x, mean_bold, colour = Population)) +
-  geom_hline(yintercept = global_bold, linetype = "dashed", colour = "black") +
-  geom_point(size = POINT_SIZE) +
-  scale_colour_manual(values = POP_COLS, name = NULL) +
-  labs(x = "Individual (ranked)", y = "Mean boldness score",
-       title = "Individual boldness scores", tag = "b") +
-  theme(legend.position = c(0.02, 0.98), legend.justification = c(0, 1))
-
-fig3 <- f3a/f3b
-fig3
-
-ggsave(file.path(FIG_DIR, "fig3_boldness.png"), fig3,
-       width = 6, height = 6, dpi = FIG_DPI)
-
-# =============================================================================
-#  FIG 4 — Repeatability (ICC, link scale): by population and by bib
-# =============================================================================
-# Greyscale palette + shapes to match the published two-panel forest layout.
-# Each panel shows the two group estimates plus their Contrast (difference of the
-# bootstrap distributions). The x-axis is fixed to span negative values, because
-# the Aggression Bibbed - Non-bibbed contrast is clearly < 0.
-GREY_DARK  <- "grey35"    # first group (Northern / Bibbed)
-GREY_LIGHT <- "grey65"    # second group (Southern / Non-bibbed)
-COL_CONTR  <- "black"     # contrast diamond
-XLIM_ICC   <- c(-0.55, 0.55)
-
-icc <- rd("icc_reproduced.csv") %>%
-  mutate(Trait = recode(Trait, Boldness = "Bold/Shy"),
-         Trait = factor(Trait, levels = c("Aggression", "Bold/Shy")))
-
-# --- helper: one panel (population OR bib) --------------------------------------
-icc_panel <- function(df, g1, g2, tag) {
-  df <- df %>%
-    mutate(Group = factor(Group, levels = c(g2, g1, "Contrast")))
-  cols   <- setNames(c(GREY_DARK, GREY_LIGHT, COL_CONTR), c(g1, g2, "Contrast"))
-  shapes <- setNames(c(if (tag == "A") 15 else 16,   # g1: square (pop) / circle (bib)
-                       if (tag == "A") 16 else 15,   # g2: circle (pop) / square (bib)
-                       18),                           # contrast: diamond
-                     c(g1, g2, "Contrast"))
-  dodge <- position_dodge(width = 0.6)
-  ggplot(df, aes(ICC, Trait, colour = Group, shape = Group, group = Group)) +
-    geom_vline(xintercept = 0, linetype = "dotted", colour = "grey20") +
-    geom_errorbarh(aes(xmin = LCL, xmax = UCL), height = 0,
-                   linewidth = LINE_SIZE, position = dodge) +
-    geom_point(size = POINT_SIZE + 1, position = dodge) +
-    scale_colour_manual(values = cols, breaks = c(g1, g2, "Contrast"), name = NULL) +
-    scale_shape_manual(values = shapes, breaks = c(g1, g2, "Contrast"), name = NULL) +
-    scale_x_continuous(limits = XLIM_ICC, breaks = seq(-0.5, 0.5, 0.25)) +
-    labs(x = "Repeatability", y = NULL, tag = tag) +
-    theme(legend.position = "bottom",
-          plot.tag = element_text(face = "bold"),
-          plot.tag.position = c(0.14, 0.97))
+beh_panel <- function(trait_name, yvar, ylab, tag, ylim) {
+  ggplot(ind, aes(group, .data[[yvar]], colour = Population)) +
+    geom_point(position = position_jitter(width = 0.2, height = 0, seed = 2), size = 1.5, alpha = 0.4) +
+    # model estimate centred on its group, drawn over the raw points
+    geom_pointrange(data = filter(est, trait == trait_name),
+                    aes(y = estimate, ymin = lower, ymax = upper),
+                    shape = 21, fill = "white", stroke = 1.2, size = 0.75, linewidth = 1.1) +
+    scale_colour_manual(values = POP_COLS, guide = "none") +
+    coord_cartesian(ylim = ylim) +
+    labs(x = NULL, y = ylab, tag = tag)
 }
-
-fig4A <- icc_panel(filter(icc, facet == "By population"),
-                   "Northern", "Southern", "A")
-fig4B <- icc_panel(filter(icc, facet == "By bib"),
-                   "Bibbed", "Non-bibbed", "B")
-
-fig4 <- fig4A / fig4B
-fig4
-
-ggsave(file.path(FIG_DIR, "fig4_repeatability.png"), fig4,
-       width = 8, height = 7, dpi = FIG_DPI)
+fig2 <- beh_panel("Aggression probability", "mean_agg", "Probability of aggression\nper presentation", "A", c(0, 0.33)) /
+  beh_panel("Expected bold/shy score", "mean_score", "Bold/shy score\n(0 = boldest, 3 = shyest)", "B", c(0, 3))
+ggsave(file.path(FIG_DIR, "fig2_antipredator.png"), fig2, width = 5.2, height = 6.2, dpi = FIG_DPI)
 
 # =============================================================================
-#  FIG 5 — Aggression <-> bold/shy score correlations from the bivariate models
-#  (a) within-individual (residual) and (b) between-individual (ID-level).
-#  Score coding (0 = bold, 3 = shy): negative correlation => aggression goes with
-#  BOLDER responses. Southern non-bibbed males are absent: they never showed
-#  aggression on a scored presentation, so no correlation can be estimated.
+#  FIG 3. Individual consistency: repeatability of each trait and the
+#  between-individual correlation between them (posterior median, 95% CrI).
 # =============================================================================
-cor_df <- rd("cor_within_between.csv") %>%
-  mutate(
-    region = case_when(str_detect(Group, "^North") ~ "Northern",
-                       str_detect(Group, "^South") ~ "Southern",
-                       TRUE ~ "Global"),
-    type   = case_when(str_detect(Group, "NoBib") ~ "Non-Bibbed",
-                       str_detect(Group, "_Bib")  ~ "Bibbed",
-                       TRUE ~ "Global"),
-    region = factor(region, levels = c("Southern", "Northern", "Global")),
-    type   = factor(type,   levels = c("Bibbed", "Non-Bibbed", "Global")),
-    level  = factor(level, levels = c("Within-individual (residual)", "Between-individual")),
-    # small vertical offset so Bibbed/Non-Bibbed don't overlap within a region row
-    y_num  = as.numeric(region) + case_when(type == "Bibbed" ~ 0.12,
-                                            type == "Non-Bibbed" ~ -0.12,
-                                            TRUE ~ 0))
-
-fig5_panel <- function(lev, tag) {
-  ggplot(filter(cor_df, level == lev), aes(x = r, y = y_num)) +
-    geom_vline(xintercept = 0, linetype = "dotted", colour = "grey30") +
-    geom_errorbarh(aes(xmin = LCI, xmax = UCI, colour = type),
-                   height = 0, linewidth = LINE_SIZE) +
-    geom_point(aes(colour = type, shape = type), size = POINT_SIZE + 1) +
-    scale_y_continuous(breaks = 1:3, labels = levels(cor_df$region),
-                       limits = c(0.5, 3.5), expand = c(0, 0)) +
-    scale_x_continuous(limits = c(-1, 1), breaks = seq(-1, 1, 0.5),
-                       labels = scales::label_number(accuracy = 0.1)) +
-    scale_colour_manual(values = c(Bibbed = "grey40", `Non-Bibbed` = "grey70", Global = "black"),
-                        name = NULL, drop = FALSE) +
-    scale_shape_manual(values = c(Bibbed = 16, `Non-Bibbed` = 17, Global = 15),
-                       name = NULL, drop = FALSE) +
-    labs(x = "Correlation coefficient", y = NULL, title = lev, tag = tag) +
-    theme_classic(base_size = 14) +
-    theme(legend.position = "bottom", plot.title = element_text(size = 13),
-          plot.tag = element_text(face = "bold"))
+rc <- rd("repeatability_and_correlation.csv") %>%
+  filter(!str_detect(quantity, " - ")) %>%
+  mutate(quantity = factor(quantity, levels = rev(c("All males", "Northern", "Southern", "Bibbed", "Non-bibbed"))),
+         measure  = factor(measure, levels = c("Repeatability: aggression", "Repeatability: bold/shy score",
+                                               "Between-individual correlation"),
+                           labels = c("Repeatability:\naggression", "Repeatability:\nbold/shy score",
+                                      "Between-individual\ncorrelation")),
+         all = quantity == "All males")
+fig3_panel <- function(m, tag, xlim, xlab, vline, show_y) {
+  ggplot(filter(rc, measure == m), aes(estimate, quantity, shape = all)) +
+    geom_vline(xintercept = vline, linetype = "dotted", colour = "grey40") +
+    geom_pointrange(aes(xmin = lower, xmax = upper), linewidth = 0.8, size = 0.6) +
+    scale_shape_manual(values = c(`TRUE` = 15, `FALSE` = 16), guide = "none") +
+    coord_cartesian(xlim = xlim) +
+    labs(x = xlab, y = NULL, title = m, tag = tag) +
+    theme(plot.title = element_text(size = 10.5),
+          axis.text.y = if (show_y) element_text() else element_blank(),
+          axis.ticks.y = if (show_y) element_line() else element_blank())
 }
-
-fig5 <- fig5_panel("Within-individual (residual)", "A") /
-  fig5_panel("Between-individual", "B") +
-  plot_layout(guides = "collect") & theme(legend.position = "bottom")
-fig5
-
-ggsave(file.path(FIG_DIR, "fig5_correlation.png"), fig5,
-       width = 7, height = 7.5, dpi = FIG_DPI)
+ms <- levels(rc$measure)
+fig3 <- fig3_panel(ms[1], "A", c(0, 0.6), "Repeatability", 0, TRUE) +
+  fig3_panel(ms[2], "B", c(0, 0.6), "Repeatability", 0, FALSE) +
+  fig3_panel(ms[3], "C", c(-1, 1), "Correlation", 0, FALSE)
+ggsave(file.path(FIG_DIR, "fig3_consistency.png"), fig3, width = 7.5, height = 3.2, dpi = FIG_DPI)
 
 # =============================================================================
-#  FIG 7 — Contest success of bibbed males (N vs R trials, by population)
+#  FIG 4. Contest outcomes. A: every contest by outcome. B: probability that
+#  the bibbed male wins a decisive contest. C: where his advantage comes from,
+#  with and without adjusting for arena temperature. D: probability that the
+#  bibbed male wins against arena temperature.
 # =============================================================================
-# GLMM-estimated win probabilities (back-transformed, 95% CI) written by the .Rmd.
-# Population = each male's own population.
-wins <- rd("wins_contest_emm.csv") %>%
-  mutate(
-    Trial = recode(wot_type, N = "Unmanipulated", R = "Colour-reversed"),
-    Trial = factor(Trial, levels = c("Unmanipulated", "Colour-reversed")),
-    Population = factor(pop, levels = c("North", "South")),
-    BibStatus = factor(ifelse(wot_Bibbed == 1, "Bibbed", "Non-Bibbed"),
-                       levels = c("Bibbed", "Non-Bibbed"))
-  )
-panel_labels <- tibble(
-  Trial = factor(c("Unmanipulated", "Colour-reversed"), levels = levels(wins$Trial)),
-  label = c("A", "B")
-)
-sig_df <- tibble(
-  Trial = factor(c("Unmanipulated", "Unmanipulated", "Colour-reversed", "Colour-reversed"),
-                 levels = levels(wins$Trial)),
-  Population = c("North", "South", "North", "South"),
-  xmin = c(1 - 0.1, 2 - 0.1, 1 - 0.1, 2 - 0.1),
-  xmax = c(1 + 0.1, 2 + 0.1, 1 + 0.1, 2 + 0.1),
-  y_position = c(1.02, 1.02, 1.02, 1.02),
-  # Bib vs non-bib contrasts from Table V (edit if the model output changes)
-  annotation = c("P < 0.05", "P < 0.05", "N.S", "N.S")
-)
+con <- rd("contests_one_row.csv") %>%
+  mutate(trial = factor(trial, levels = c("Unmanipulated", "Colour-reversed")),
+         outcome = factor(outcome, levels = c("Bibbed male won", "No-contest", "Non-bibbed male won")))
+cnt <- count(con, trial, outcome)
+f4a <- ggplot(cnt, aes(trial, n, fill = outcome)) +
+  geom_col(width = 0.6, colour = "white") +
+  geom_text(aes(label = n, colour = outcome), position = position_stack(vjust = 0.5), size = 3.6, show.legend = FALSE) +
+  scale_fill_manual(values = OUT_COLS) +
+  scale_colour_manual(values = c("Bibbed male won" = "white", "No-contest" = "black", "Non-bibbed male won" = "white")) +
+  scale_x_discrete(labels = TRIAL_LABS) +
+  labs(x = NULL, y = "Number of contests", tag = "A") +
+  guides(fill = guide_legend(nrow = 3)) + theme(legend.position = "bottom", legend.key.size = unit(0.35, "cm"))
 
-fig7 <- ggplot(wins, aes(x = Population, y = prob, colour = BibStatus, shape = BibStatus)) +
+win <- rd("contest_win_estimates.csv") %>% filter(model == "Main model")
+raw <- con %>% filter(decisive) %>% group_by(trial) %>% summarise(prop = mean(bib_won), lab = paste0(sum(bib_won), "/", n()))
+pw  <- win %>% filter(str_detect(quantity, "^P\\(")) %>%
+  mutate(trial = factor(c("Unmanipulated", "Colour-reversed"), levels = levels(con$trial)))
+f4b <- ggplot(pw, aes(trial, estimate)) +
   geom_hline(yintercept = 0.5, linetype = "dotted", colour = "grey40") +
-  geom_pointrange(
-    aes(ymin = asymp.LCL, ymax = asymp.UCL),
-    position = position_dodge(width = 0.4),
-    linewidth = LINE_SIZE, size = POINT_SIZE * 0.6, fatten = 3
-  ) +
-  sig_brackets(sig_df) +
-  geom_text(data = panel_labels, aes(x = -Inf, y = Inf, label = label),
-            inherit.aes = FALSE, hjust = -0.4, vjust = 1.4, size = 6) +
-  scale_colour_manual(values = c(Bibbed = "black", `Non-Bibbed` = "grey55"), name = NULL) +
-  scale_shape_manual(values = c(Bibbed = 18, `Non-Bibbed` = 16), name = NULL) +
-  scale_y_continuous(limits = c(0, 1.1), breaks = seq(0, 1, 0.25)) +
-  facet_wrap(~Trial, ncol = 1) +
-  labs(x = NULL, y = "GLMM estimated mean contest success") +
-  theme_bw(base_size = 14) +
-  theme(
-    panel.border = element_rect(colour = "black", fill = NA, linewidth = 1),
-    panel.grid = element_blank(),
-    strip.text = element_blank(),
-    strip.background = element_blank(),
-    panel.spacing = unit(1, "lines"),
-    legend.position = "bottom",
-    legend.title = element_blank()
-  )
-fig7
+  geom_pointrange(aes(ymin = lower, ymax = upper), linewidth = 0.9, size = 0.7) +
+  geom_point(data = raw, aes(y = prop), shape = 4, size = 2.6, position = position_nudge(x = 0.18)) +
+  geom_text(data = raw, aes(y = prop, label = lab), size = 3.2, hjust = 0, position = position_nudge(x = 0.24)) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
+  scale_x_discrete(labels = TRIAL_LABS) +
+  labs(x = NULL, y = "Probability the bibbed male wins\n(decisive contests)", tag = "B")
 
-ggsave(file.path(FIG_DIR, "fig7_wins.png"), fig7,
-       width = 7, height = 7, dpi = FIG_DPI)
+# C: the two components of the bibbed males' advantage, without and with arena temperature
+comp_q <- c("Intrinsic advantage of bibbed males (log-odds)", "Advantage from displaying a bib (log-odds)")
+dc <- rd("contest_win_estimates.csv") %>%
+  filter(model %in% c("Main model", "Adjusted for temperature"), quantity %in% comp_q) %>%
+  mutate(lab = factor(ifelse(quantity == comp_q[1], "Intrinsic to\nthe male", "From displaying\na bib"),
+                      levels = c("From displaying\na bib", "Intrinsic to\nthe male")),
+         model = factor(ifelse(model == "Main model", "Trial type only", "Adjusted for temperature"),
+                        levels = c("Trial type only", "Adjusted for temperature")))
+pd <- position_dodge(width = 0.55)
+f4c <- ggplot(dc, aes(estimate, lab, shape = model, colour = model, group = model)) +
+  geom_vline(xintercept = 0, linetype = "dotted", colour = "grey40") +
+  geom_pointrange(aes(xmin = lower, xmax = upper), linewidth = 0.8, size = 0.6, position = pd) +
+  geom_text(aes(x = upper, label = sprintf("  %.0f%%", 100 * pr_above)), hjust = 0, size = 3,
+            position = pd, show.legend = FALSE) +
+  scale_shape_manual(values = c(16, 1)) +
+  scale_colour_manual(values = c("grey15", "#C77B1E")) +
+  scale_x_continuous(limits = c(-1, 2.6)) +
+  labs(x = "Advantage of bibbed males (log-odds)", y = NULL, tag = "C") +
+  guides(shape = guide_legend(nrow = 2), colour = guide_legend(nrow = 2))
 
-# =============================================================================
-#  FIG 8 — Contest aggression by bib morph, population and trial type (Table VI)
-# =============================================================================
-emm <- rd("aggression_contest_emm.csv") %>%
-  mutate(
-    Trial = recode(wot_type, N = "Unmanipulated", R = "Colour-reversed"),
-    Trial = factor(Trial, levels = c("Unmanipulated", "Colour-reversed")),
-    Population = factor(pop, levels = c("North", "South")),
-    BibStatus = factor(ifelse(wot_Bibbed == 1, "Bibbed", "Non-bibbed"),
-                       levels = c("Bibbed", "Non-bibbed")))
-
-panel_labels8 <- tibble(
-  Trial = factor(c("Unmanipulated", "Colour-reversed"), levels = levels(emm$Trial)),
-  label = c("A", "B"))
-
-sig_df8 <- tibble(
-  Trial = factor(c("Unmanipulated", "Unmanipulated", "Colour-reversed", "Colour-reversed"),
-                 levels = levels(emm$Trial)),
-  Population = c("North", "South", "North", "South"),
-  xmin = c(1 - 0.1, 2 - 0.1, 1 - 0.1, 2 - 0.1),
-  xmax = c(1 + 0.1, 2 + 0.1, 1 + 0.1, 2 + 0.1),
-  y_position = c(1.02, 1.02, 1.02, 1.02),
-  # Bib vs non-bib contrasts from Table VI (edit if the model output changes)
-  annotation = c("P < 0.05", "N.S", "N.S", "P < 0.05")
-)
-
-fig8 <- ggplot(emm, aes(x = Population, y = prob, colour = BibStatus, shape = BibStatus)) +
+# D: probability that the bibbed male wins against arena temperature. Curves and bands are
+# the posterior median and 95% credible interval for a typical pair (temperature model);
+# points are contests (1 = bibbed male won), jittered vertically.
+curve <- rd("contest_temperature_curve.csv") %>%
+  mutate(trial = factor(trial, levels = c("Unmanipulated", "Colour-reversed")))
+dec4 <- filter(con, decisive)
+f4d <- ggplot(curve, aes(temp, estimate, colour = trial, fill = trial)) +
   geom_hline(yintercept = 0.5, linetype = "dotted", colour = "grey40") +
-  geom_pointrange(
-    aes(ymin = asymp.LCL, ymax = asymp.UCL),
-    position = position_dodge(width = 0.4),
-    linewidth = LINE_SIZE, size = POINT_SIZE * 0.6, fatten = 3
-  ) +
-  sig_brackets(sig_df8) +
-  geom_text(data = panel_labels8, aes(x = -Inf, y = Inf, label = label),
-            inherit.aes = FALSE, hjust = -0.4, vjust = 1.4, size = 6) +
-  scale_colour_manual(values = c(Bibbed = "black", `Non-bibbed` = "grey55"), name = NULL) +
-  scale_shape_manual(values = c(Bibbed = 18, `Non-bibbed` = 16), name = NULL) +
-  scale_y_continuous(limits = c(0, 1.1), breaks = seq(0, 1, 0.25)) +
-  facet_wrap(~Trial, ncol = 1) +
-  labs(x = NULL, y = "Estimated proportion aggressive") +
-  theme_bw(base_size = 14) +
-  theme(
-    panel.border = element_rect(colour = "black", fill = NA, linewidth = 1),
-    panel.grid = element_blank(),
-    strip.text = element_blank(),
-    strip.background = element_blank(),
-    panel.spacing = unit(1, "lines"),
-    legend.position = "bottom",
-    legend.title = element_blank()
-  )
-fig8
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 1) +
+  geom_point(data = dec4, aes(x = temp, y = bib_won), inherit.aes = FALSE,
+             position = position_jitter(width = 0, height = 0.035, seed = 3),
+             shape = 21, size = 1.9, stroke = 0.7,
+             colour = TRIAL_COLS[as.character(dec4$trial)], fill = "white") +
+  scale_colour_manual(values = TRIAL_COLS) + scale_fill_manual(values = TRIAL_COLS) +
+  scale_y_continuous(limits = c(-0.05, 1.05), breaks = seq(0, 1, 0.25)) +
+  labs(x = "Arena temperature (\u00b0C)", y = "Probability the bibbed male wins", tag = "D") +
+  guides(colour = guide_legend(nrow = 2), fill = guide_legend(nrow = 2))
 
-ggsave(file.path(FIG_DIR, "fig8_aggression.png"), fig8,
-       width = 7, height = 7, dpi = FIG_DPI)
+fig4 <- (f4a + f4b) / (f4c + f4d) + plot_layout(heights = c(1, 1))
+ggsave(file.path(FIG_DIR, "fig4_contests.png"), fig4, width = 8.4, height = 7.6, dpi = FIG_DPI)
+
+# =============================================================================
+#  FIG 5. Time to resolution: cumulative probability that a contest has been
+#  won by the bibbed male (A) or the non-bibbed male (B). No-contests are
+#  censored (ticks). Curves are nonparametric (Aalen-Johansen) estimates.
+# =============================================================================
+cif <- function(d) {                       # cumulative incidence with competing outcomes
+  times <- sort(unique(d$duration)); S <- 1; c1 <- 0; c2 <- 0; out <- list(tibble(t = 0, bib = 0, non = 0))
+  for (t in times) {
+    at_risk <- sum(d$duration >= t)
+    d1 <- sum(d$duration == t & d$outcome == "Bibbed male won")
+    d2 <- sum(d$duration == t & d$outcome == "Non-bibbed male won")
+    c1 <- c1 + S * d1 / at_risk; c2 <- c2 + S * d2 / at_risk; S <- S * (1 - (d1 + d2) / at_risk)
+    out[[length(out) + 1]] <- tibble(t = t, bib = c1, non = c2)
+  }
+  bind_rows(out)
+}
+curves <- con %>% group_by(trial) %>% group_modify(~ cif(.x)) %>% ungroup() %>%
+  pivot_longer(c(bib, non), names_to = "who", values_to = "p") %>%
+  mutate(who = recode(who, bib = "Won by the bibbed male", non = "Won by the non-bibbed male"))
+cens <- con %>% filter(!decisive) %>% select(trial, duration) %>%
+  crossing(who = unique(curves$who)) %>%
+  left_join(curves, by = c("trial", "who"), relationship = "many-to-many") %>%
+  filter(t <= duration) %>% group_by(trial, who, duration) %>% slice_max(t, n = 1) %>% ungroup()
+fig5 <- ggplot(curves, aes(t, p, colour = trial)) +
+  geom_step(linewidth = 0.9) +
+  geom_point(data = cens, aes(x = duration, y = p), shape = 3, size = 2, stroke = 0.9) +
+  facet_wrap(~ who) +
+  scale_colour_manual(values = TRIAL_COLS) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25)) +
+  scale_x_continuous(limits = c(0, 30), breaks = seq(0, 30, 5)) +
+  labs(x = "Time since start of contest (min)", y = "Cumulative probability")
+ggsave(file.path(FIG_DIR, "fig5_time_to_resolution.png"), fig5, width = 7.2, height = 3.6, dpi = FIG_DPI)
 
 message("All figures written to ", FIG_DIR)

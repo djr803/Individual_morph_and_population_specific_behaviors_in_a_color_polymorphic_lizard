@@ -1,0 +1,67 @@
+trial,pair,bib_id,nonbib_id,pop_bib,pop_nonbib,pairing,outcome,decisive,bib_won,aggressor,duration,temp,rev_c,south_c,temp_z,bibF,nonF,pairF
+Unmanipulated,31_5,31,5,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,8,31.9,-0.5,-0.5,-1.0065722842181222,31,5,31_5
+Unmanipulated,132_13,132,13,South,North,Mixed,No-contest,FALSE,0,Neither,15,32.1,-0.5,0.5,-0.9093758383389752,132,13,132_13
+Unmanipulated,12_25,12,25,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,1,32.4,-0.5,-0.5,-0.763581169520258,12,25,12_25
+Unmanipulated,132_122,132,122,South,South,Both south,No-contest,FALSE,0,Neither,5,31.9,-0.5,0.5,-1.0065722842181222,132,122,132_122
+Unmanipulated,154_5,154,5,South,North,Mixed,Bibbed male won,TRUE,1,Bibbed male,3,32.1,-0.5,0.5,-0.9093758383389752,154,5,154_5
+Unmanipulated,52_55,52,55,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,9,33.4,-0.5,-0.5,-0.2775989401245294,52,55,52_55
+Unmanipulated,110_25,110,25,South,North,Mixed,No-contest,FALSE,0,Neither,14,32.8,-0.5,0.5,-0.5691882777619672,110,25,110_25
+Unmanipulated,124_34,124,34,South,North,Mixed,Bibbed male won,TRUE,1,Non-bibbed male,3,33.2,-0.5,0.5,-0.37479538600367307,124,34,124_34
+Unmanipulated,114_123,114,123,South,South,Both south,Bibbed male won,TRUE,1,Neither,13,33.4,-0.5,0.5,-0.2775989401245294,114,123,114_123
+Unmanipulated,134_3,134,3,South,North,Mixed,Non-bibbed male won,TRUE,0,Non-bibbed male,7,33.5,-0.5,0.5,-0.22900071718495585,134,3,134_3
+Unmanipulated,141_112,141,112,South,South,Both south,Bibbed male won,TRUE,1,Neither,18,34.2,-0.5,0.5,0.11118684339205552,141,112,141_112
+Unmanipulated,135_113,135,113,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,9,32,-0.5,0.5,-0.9579740612785487,135,113,135_113
+Unmanipulated,104_13,104,13,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,14,33.7,-0.5,-0.5,-0.13180427130580877,104,13,104_13
+Unmanipulated,40_34,40,34,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,3,32.4,-0.5,-0.5,-0.763581169520258,40,34,40_34
+Unmanipulated,143_44,143,44,South,North,Mixed,Bibbed male won,TRUE,1,Bibbed male,12,31.6,-0.5,0.5,-1.1523669530368394,143,44,143_44
+Unmanipulated,12_100,12,100,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,9,29.9,-0.5,-0.5,-1.9785367430095795,12,100,12_100
+Unmanipulated,41_121,41,121,North,South,Mixed,Non-bibbed male won,TRUE,0,Both,4,31.9,-0.5,-0.5,-1.0065722842181222,41,121,41_121
+Unmanipulated,42_153,42,153,North,South,Mixed,Bibbed male won,TRUE,1,Bibbed male,13,32.8,-0.5,-0.5,-0.5691882777619672,42,153,42_153
+Unmanipulated,102_105,102,105,North,South,Mixed,Non-bibbed male won,TRUE,0,Bibbed male,7,33.8,-0.5,-0.5,-0.08320604836623867,102,105,102_105
+Unmanipulated,22_50,22,50,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,12,29.8,-0.5,-0.5,-2.027134965949151,22,50,22_50
+Unmanipulated,40_25,40,25,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,4,31.4,-0.5,-0.5,-1.2495633989159864,40,25,40_25
+Unmanipulated,102_21,102,21,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,10,32.1,-0.5,-0.5,-0.9093758383389752,102,21,102_21
+Unmanipulated,42_33,42,33,North,North,Both north,No-contest,FALSE,0,Neither,24,33.5,-0.5,-0.5,-0.22900071718495585,42,33,42_33
+Unmanipulated,41_100,41,100,North,North,Both north,No-contest,FALSE,0,Neither,22,33.7,-0.5,-0.5,-0.13180427130580877,41,100,41_100
+Unmanipulated,12_44,12,44,North,North,Both north,No-contest,FALSE,0,Neither,28,33.6,-0.5,-0.5,-0.18040249424538232,12,44,12_44
+Unmanipulated,31_14,31,14,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,8,29.8,-0.5,-0.5,-2.027134965949151,31,14,31_14
+Unmanipulated,143_142,143,142,South,South,Both south,Non-bibbed male won,TRUE,0,Non-bibbed male,4,30.1,-0.5,0.5,-1.8813402971304323,143,142,143_142
+Unmanipulated,135_105,135,105,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,3,30.1,-0.5,0.5,-1.8813402971304323,135,105,135_105
+Unmanipulated,154_123,154,123,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,2,31.2,-0.5,0.5,-1.3467598447951319,154,123,154_123
+Unmanipulated,133_112,133,112,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,12,31.4,-0.5,0.5,-1.2495633989159864,133,112,133_112
+Unmanipulated,110_113,110,113,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,3,35.8,-0.5,0.5,0.8887584104252184,110,113,110_113
+Unmanipulated,124_121,124,121,South,South,Both south,Non-bibbed male won,TRUE,0,Non-bibbed male,3,35.4,-0.5,0.5,0.6943655186669278,124,121,124_121
+Unmanipulated,114_153,114,153,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,13,34.7,-0.5,0.5,0.3541779580899198,114,153,114_153
+Unmanipulated,52_5,52,5,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,7,35.1,-0.5,-0.5,0.5485708498482106,52,5,52_5
+Unmanipulated,104_55,104,55,North,North,Both north,Bibbed male won,TRUE,1,Both,10,34.9,-0.5,-0.5,0.4513744039690634,104,55,104_55
+Colour-reversed,132_122,132,122,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,5,32.9,0.5,0.5,-0.5205900548223937,132,122,132_122
+Colour-reversed,40_25,40,25,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,18,34.6,0.5,-0.5,0.30557973515034625,40,25,40_25
+Colour-reversed,42_33,42,33,North,North,Both north,No-contest,FALSE,0,Neither,20,34.8,0.5,-0.5,0.4027761810294899,42,33,42_33
+Colour-reversed,154_123,154,123,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,6,33.8,0.5,0.5,-0.08320604836623867,154,123,154_123
+Colour-reversed,154_5,154,5,South,North,Mixed,Non-bibbed male won,TRUE,0,Non-bibbed male,6,34.1,0.5,0.5,0.06258862045248197,154,5,154_5
+Colour-reversed,52_55,52,55,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,8,33.9,0.5,-0.5,-0.03460782542666512,52,55,52_55
+Colour-reversed,124_34,124,34,South,North,Mixed,Bibbed male won,TRUE,1,Bibbed male,3,34.3,0.5,0.5,0.15978506633162562,124,34,124_34
+Colour-reversed,114_123,114,123,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,2,35.1,0.5,0.5,0.5485708498482106,114,123,114_123
+Colour-reversed,134_3,134,3,South,North,Mixed,Non-bibbed male won,TRUE,0,Non-bibbed male,2,35.2,0.5,0.5,0.5971690727877841,134,3,134_3
+Colour-reversed,141_112,141,112,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,10,35.1,0.5,0.5,0.5485708498482106,141,112,141_112
+Colour-reversed,135_113,135,113,South,South,Both south,No-contest,FALSE,0,Neither,25,36.4,0.5,0.5,1.1803477480626563,135,113,135_113
+Colour-reversed,104_13,104,13,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,6,34.9,0.5,-0.5,0.4513744039690634,104,13,104_13
+Colour-reversed,40_34,40,34,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,7,35,0.5,-0.5,0.499972626908637,40,34,40_34
+Colour-reversed,143_44,143,44,South,North,Mixed,Non-bibbed male won,TRUE,0,Non-bibbed male,12,36.1,0.5,0.5,1.034553079243939,143,44,143_44
+Colour-reversed,12_100,12,100,North,North,Both north,No-contest,FALSE,0,Neither,23,36.4,0.5,-0.5,1.1803477480626563,12,100,12_100
+Colour-reversed,41_121,41,121,North,South,Mixed,Non-bibbed male won,TRUE,0,Neither,10,36.8,0.5,-0.5,1.374740639820947,41,121,41_121
+Colour-reversed,42_153,42,153,North,South,Mixed,No-contest,FALSE,0,Neither,23,37.1,0.5,-0.5,1.5205353086396676,42,153,42_153
+Colour-reversed,102_105,102,105,North,South,Mixed,Non-bibbed male won,TRUE,0,Non-bibbed male,5,38.4,0.5,-0.5,2.1523122068541136,102,105,102_105
+Colour-reversed,22_50,22,50,North,North,Both north,No-contest,FALSE,0,Neither,15,37.9,0.5,-0.5,1.9093210921562491,22,50,22_50
+Colour-reversed,31_14,31,14,North,North,Both north,Non-bibbed male won,TRUE,0,Non-bibbed male,5,37.5,0.5,-0.5,1.7149282003979585,31,14,31_14
+Colour-reversed,143_142,143,142,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,1,37.6,0.5,0.5,1.7635264233375318,143,142,143_142
+Colour-reversed,135_105,135,105,South,South,Both south,Non-bibbed male won,TRUE,0,Non-bibbed male,3,36.4,0.5,0.5,1.1803477480626563,135,105,135_105
+Colour-reversed,133_112,133,112,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,8,35.4,0.5,0.5,0.6943655186669278,133,112,133_112
+Colour-reversed,110_113,110,113,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,10,35.6,0.5,0.5,0.7915619645460749,110,113,110_113
+Colour-reversed,124_121,124,121,South,South,Both south,Bibbed male won,TRUE,1,Bibbed male,6,34.9,0.5,0.5,0.4513744039690634,124,121,124_121
+Colour-reversed,114_153,114,153,South,South,Both south,Non-bibbed male won,TRUE,0,Bibbed male,3,35.8,0.5,0.5,0.8887584104252184,114,153,114_153
+Colour-reversed,52_5,52,5,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,14,34.9,0.5,-0.5,0.4513744039690634,52,5,52_5
+Colour-reversed,104_55,104,55,North,North,Both north,Bibbed male won,TRUE,1,Both,6,34.8,0.5,-0.5,0.4027761810294899,104,55,104_55
+Colour-reversed,102_21,102,21,North,North,Both north,Non-bibbed male won,TRUE,0,Bibbed male,16,34.9,0.5,-0.5,0.4513744039690634,102,21,102_21
+Colour-reversed,41_100,41,100,North,North,Both north,Bibbed male won,TRUE,1,Bibbed male,15,35,0.5,-0.5,0.499972626908637,41,100,41_100
+Colour-reversed,12_44,12,44,North,North,Both north,No-contest,FALSE,0,Neither,18,34.9,0.5,-0.5,0.4513744039690634,12,44,12_44
