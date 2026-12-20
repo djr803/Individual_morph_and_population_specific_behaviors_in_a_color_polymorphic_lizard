@@ -22,7 +22,7 @@ Every analysis in the manuscript, in a Bayesian framework (`brms` / Stan).
 2. **Contests** – one row per contest, built from the two trial sheets:
    (a) who wins a decisive contest, including whether arena temperature affects it, (b) how
    fast contests resolve and in whose favour, with no-contests treated as contests that did
-   not resolve (censored), (c) which contests end as no-contests, and (d) which male is the
+   not resolve, (c) which contests end as no-contests, and (d) which male is the
    aggressor.
 
 Fitted models are cached in `output/fits/`; delete that folder to refit from scratch.
