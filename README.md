@@ -1,5 +1,7 @@
 # Individual, morph- and population-specific behaviours in a colour-polymorphic lizard
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25440859.svg)](https://doi.org/10.5281/zenodo.25440859)
+
 Data and analysis code for a study of individual, colour-morph and population differences
 in behaviour in the Australian painted dragon, *Ctenophorus pictus*.
 
@@ -158,12 +160,18 @@ included.
 
 ## Citation
 
-Ritchie, D. J. *Individual, morph- and population-specific behaviours in a colour-polymorphic
-lizard* (*Ctenophorus pictus*). Manuscript.
+## Citation
 
-If you use these data or code, please cite the paper and this repository.
+If you use these data or code, please cite both the paper and the archived dataset:
 
-## Bonus jokes, find these at the end of each script :)
+- Ritchie, D. J., Friesen, C. R., et al. *Individual, morph- and population-specific
+  behaviours in a colour-polymorphic lizard* (*Ctenophorus pictus*). Behavioral Ecology
+  and Sociobiology (in review).
+- Ritchie, D. J., Friesen, C. R., & Chatham, S. (2026). Data and code for: Individual,
+  morph- and population-specific behaviours in a colour-polymorphic lizard [Data set].
+  Zenodo. https://doi.org/10.5281/zenodo.25440859
+
+## Bonus jokes
 
 Fun fact: with five punctuation marks, a lizard can create a massive earworm.
 
