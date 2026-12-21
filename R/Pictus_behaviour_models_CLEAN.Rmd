@@ -475,6 +475,15 @@ print(time_est)
 contests %>% group_by(trial, outcome) %>%
   summarise(n = n(), mean_min = mean(duration), min = min(duration), max = max(duration), .groups = "drop")
 contests %>% group_by(trial) %>% summarise(mean_temp = mean(temp), sd_temp = sd(temp))
+
+# Paired check on decisive durations (pairs decisive in both trial types)
+dur_pairs <- contests %>% filter(decisive) %>% select(pair, trial, duration) %>%
+  pivot_wider(names_from = trial, values_from = duration) %>% drop_na() %>%
+  mutate(lr = log(`Colour-reversed` / Unmanipulated))
+m_ratio <- fit(lr ~ 1, dur_pairs, gaussian(),
+               c(prior(normal(0, 1), class = Intercept), prior(normal(0, 1), class = sigma)),
+               "duration_ratio")
+ps(exp(as_draws_df(m_ratio)$b_Intercept), "Duration ratio, reversed/unmanipulated", null = 1)
 ```
 
 ## 2.4 No-contests
